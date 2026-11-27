@@ -150,6 +150,19 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
         properties: {
           processed: { type: 'array', required: true, items: { type: 'string' } },
           skipped: { type: 'array', required: true, items: { type: 'string' } },
+          skips: {
+            type: 'array',
+            required: true,
+            items: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                relPath: { type: 'string', required: true },
+                kind: { type: 'string', required: true },
+                detail: { type: 'string', required: true },
+              },
+            },
+          },
           actions: {
             type: 'array',
             required: true,
@@ -182,6 +195,11 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
       return {
         processed: outcome.processed,
         skipped: outcome.skipped,
+        skips: (outcome.skips ?? []).map((skip) => ({
+          relPath: skip.relPath,
+          kind: skip.kind,
+          detail: skip.detail ?? '',
+        })),
         actions: outcome.actions.map((action) => ({
           action: action.action,
           category: action.category ?? '',

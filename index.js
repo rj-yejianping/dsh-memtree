@@ -244,7 +244,13 @@ export class MemoryRuntime {
     return { ...outcome, summary: this.formatDreamSummary(outcome, dryRun) }
   }
 
-  /** Human-readable consolidation summary. */
+  /**
+   * Human-readable consolidation summary.
+   *
+   * Skip reasons are listed too: a summary that only says "N skipped" leaves the
+   * user unable to tell a deliberate SKIP from a failed call, an illegal reply or
+   * a missing target — the run then looks like a silent no-op every night.
+   */
   formatDreamSummary(outcome, dryRun) {
     const zh = this.language === 'zh'
     const lines = []
@@ -254,6 +260,27 @@ export class MemoryRuntime {
       lines.push(`- ${String(action.action).toUpperCase()} ${target}${action.reason ? ` — ${action.reason}` : ''}`)
     }
     if (outcome.actions.length === 0) lines.push(zh ? '- 没有需要整理的新记忆。' : '- Nothing new to consolidate.')
+    const skips = Array.isArray(outcome.skips) ? outcome.skips : []
+    if (skips.length > 0) {
+      const labels = {
+        'model-skip': zh ? '模型判定跳过' : 'model SKIP',
+        'invalid-decision': zh ? '决策不合法' : 'invalid decision',
+        'empty-note': zh ? '笔记无正文' : 'empty note',
+        'target-missing': zh ? '目标节点不存在' : 'target missing',
+        unreadable: zh ? '读不出笔记' : 'unreadable note',
+        error: zh ? '调用失败' : 'call failed',
+      }
+      lines.push(zh ? '跳过原因：' : 'Skip reasons:')
+      const shown = skips.slice(0, 5)
+      for (const skip of shown) {
+        const label = labels[skip.kind] ?? skip.kind
+        const detail = typeof skip.detail === 'string' && skip.detail.length > 0 ? ` — ${skip.detail}` : ''
+        lines.push(`- ${skip.relPath} [${label}]${detail}`)
+      }
+      if (skips.length > shown.length) {
+        lines.push(zh ? `- …另有 ${skips.length - shown.length} 条，见日志` : `- …${skips.length - shown.length} more, see the log`)
+      }
+    }
     return lines.join('\n')
   }
 
@@ -1154,7 +1181,11 @@ export function apply(ctx, rawConfig) {
               agent.ctx.systemPrompt.section({
                 name: CORE_SECTION,
                 order: ctx.systemPrompt.getSectionOrder('TOOL_READ') - 10,
-                text: () => runtime.coreMemoryText(),
+                // Resolved per assembly like the guidance section is, so a session
+                // that switches Agent mode stops injecting the previous mode's
+                // MEMORY.md — the runtime captured at creation points at the tree
+                // the session *started* in.
+                text: () => runtimeFor(agent).coreMemoryText(),
               }),
             'long-term-memory.core',
           ),

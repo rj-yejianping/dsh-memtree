@@ -18,31 +18,23 @@ export const NOTES_BLOCK_START = '<!-- notes:auto -->'
 export const NOTES_BLOCK_END = '<!-- /notes:auto -->'
 
 const AUTO_DESCRIPTION_RE = /^\d+ note\(s\) today\.$/
+/**
+ * What a brand-new tree's `MEMORY.md` starts as.
+ *
+ * Deliberately empty of content: the old seed was a filled-in template with an
+ * example line and three "none yet" placeholders, which every untouched Agent
+ * mode inherited verbatim — an example about a supply chain the user never
+ * tracked, injected on every turn of a mode that had recorded nothing. A core
+ * memory file is not a brochure; it should hold what the user and the agent
+ * actually agreed on. So the seed is a header only: frontmatter for the two
+ * fields the panel and the prompt use, nothing to delete later.
+ */
 const CORE_MEMORY_TEMPLATE = `---
-summary: Core long-term memory shared by the user and the agent.
-read_when: Before answering about user preferences, ongoing projects, or standing agreements.
+summary: 核心长期记忆：长期有效的偏好、约定与稳定事实。
+read_when: 回答涉及用户偏好、长期项目或既定约定时。
 ---
 
-# Core Long-Term Memory / 核心长期记忆
-
-> 少量、稳定的核心长期记忆，由用户与 Agent 共同维护。
-> A small, stable core memory maintained together by the user and the agent.
-
-## Focus / 关注范围
-
-- 示例：重点跟踪新能源汽车产业链。/ Example: keep tracking the new-energy vehicle supply chain.
-
-## Preferences / 偏好
-
-- （暂无 / none yet）
-
-## Ongoing context / 长期上下文
-
-- （暂无 / none yet）
-
-## Agreements / 长期约定
-
-- （暂无 / none yet）
+# 核心长期记忆
 `
 
 /**

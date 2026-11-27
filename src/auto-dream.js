@@ -354,7 +354,13 @@ export class AutoDream {
    * @param {AbortSignal} [options.signal] - cancellation signal.
    * @param {boolean} [options.dryRun] - plan only; never write or advance the watermark.
    * @param {boolean} [options.force] - process every topic note, ignoring the watermark.
-   * @returns {Promise<{ processed: string[], actions: object[], skipped: string[] }>}
+   * `skipped` lists the note paths, but a path alone cannot explain a night that
+   * produced nothing: "the model said SKIP", "the reply was not a decision",
+   * "the target node is gone" and "the call failed" all looked identical in the
+   * summary, which is exactly the report a user cannot act on. `skips` carries
+   * the reason next to the path so the run can say *why* it did nothing.
+   *
+   * @returns {Promise<{ processed: string[], actions: object[], skipped: string[], skips: Array<{relPath: string, kind: string, detail: string}> }>}
    *   the run outcome.
    */
   async run({ since, maxNotes, signal, dryRun = false, force = false } = {}) {
@@ -419,9 +425,9 @@ export class AutoDream {
       logger?.debug?.(
         `[long-term-memory] auto dream skipped: ${changed.length} changed note(s) < ${minChanged}`,
       )
-      return { processed: [], actions: [], skipped: [] }
+      return { processed: [], actions: [], skipped: [], skips: [] }
     }
-    if (changed.length === 0) return { processed: [], actions: [], skipped: [] }
+    if (changed.length === 0) return { processed: [], actions: [], skipped: [], skips: [] }
 
     const limit = clampInt(maxNotes ?? config.autoDream?.maxNotesPerRun, DEFAULT_MAX_NOTES, 1, 100)
     const selected = changed.slice(0, limit)
@@ -429,6 +435,12 @@ export class AutoDream {
     const processed = []
     const actions = []
     const skipped = []
+    /** Why each skipped note was dropped; mirrors `skipped`, one entry per note. */
+    const skips = []
+    const noteSkip = (relPath, kind, detail = '') => {
+      skipped.push(relPath)
+      skips.push({ relPath, kind, detail: String(detail ?? '').replace(/\s+/g, ' ').trim().slice(0, 300) })
+    }
     const advanced = new Map()
 
     for (const entry of selected) {
@@ -436,14 +448,14 @@ export class AutoDream {
       try {
         const note = await this.store.readNote(entry.relPath)
         if (note === undefined || note === null) {
-          skipped.push(entry.relPath)
+          noteSkip(entry.relPath, 'unreadable')
           logger?.warn?.(`[long-term-memory] auto dream could not read ${entry.relPath}`)
           continue
         }
         const noteData = note.data !== null && typeof note.data === 'object' ? note.data : {}
         const noteBody = firstString(note.body, note.text)
         if (noteBody.length === 0) {
-          skipped.push(entry.relPath)
+          noteSkip(entry.relPath, 'empty-note', 'the note has no body to consolidate')
           logger?.debug?.(`[long-term-memory] auto dream skipped empty note ${entry.relPath}`)
           continue
         }
@@ -468,14 +480,14 @@ export class AutoDream {
         const reply = await this.llm.json({ system: prompt.system, prompt: prompt.prompt, signal })
         const decision = this.normalizeDecision(reply, digestDir)
         if (decision === undefined) {
-          skipped.push(entry.relPath)
+          noteSkip(entry.relPath, 'invalid-decision', `reply was not a legal decision: ${JSON.stringify(reply).slice(0, 200)}`)
           logger?.warn?.(`[long-term-memory] auto dream skipped ${entry.relPath}: invalid model decision`)
           continue
         }
         if (decision.action === 'skip') {
-          skipped.push(entry.relPath)
+          noteSkip(entry.relPath, 'model-skip', decision.reason)
           advanced.set(entry.relPath, entry.mtimeMs)
-          logger?.debug?.(`[long-term-memory] auto dream model skipped ${entry.relPath}`)
+          logger?.debug?.(`[long-term-memory] auto dream model skipped ${entry.relPath}: ${decision.reason}`)
           continue
         }
 
@@ -524,7 +536,7 @@ export class AutoDream {
         // CORROBORATE / REFINE / CORRECT: additive merge into an existing node.
         const target = await this.store.readNote(decision.target)
         if (target === undefined || target === null) {
-          skipped.push(entry.relPath)
+          noteSkip(entry.relPath, 'target-missing', decision.target)
           logger?.warn?.(
             `[long-term-memory] auto dream skipped ${entry.relPath}: target not found ${decision.target}`,
           )
@@ -557,7 +569,7 @@ export class AutoDream {
         advanced.set(entry.relPath, entry.mtimeMs)
         logger?.debug?.(`[long-term-memory] auto dream ${decision.action} ${decision.target}`)
       } catch (error) {
-        skipped.push(entry.relPath)
+        noteSkip(entry.relPath, 'error', error instanceof Error ? error.message : String(error))
         logger?.warn?.(
           `[long-term-memory] auto dream failed on ${entry.relPath}: ${error instanceof Error ? error.message : String(error)}`,
         )
@@ -582,6 +594,6 @@ export class AutoDream {
       await this.store.saveMeta('dream-state', { lastRunAt, processed: nextProcessed })
     }
 
-    return { processed, actions, skipped }
+    return { processed, actions, skipped, skips }
   }
 }
