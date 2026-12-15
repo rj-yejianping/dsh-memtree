@@ -387,6 +387,12 @@ dsh plugin --profile web add dsh-memtree
 # 或本地开发：npm pack 后把 tgz 绝对路径交给 plugin_manager 装真实包（不要用 link: / 软链）
 ```
 
+**兼容性**：DSH `0.2.x` 与 `0.3.x` 均可用。判定依据是 `package.json` 里的
+`peerDependencies`——没有 `engines.dsh` 时，DSH 会逐一校验所有 `@deepseek-ai/dsh*`
+依赖的范围是否匹配运行时版本，且范围里要带上预发布号（例如 `^0.3.0` 会**拒绝**
+`0.3.0-rc.2`）。当前声明为 `@deepseek-ai/dsh-tools: ">=0.2.0 <0.4.0-0"`。
+0.18.8 之前该范围锁在 `^0.2.0`，会被 DSH 0.3 判为不兼容并拒绝加载，请勿使用旧版本。
+
 安装后用一个新会话验证：`memory_status` 应报告根目录与文件数量；让 Agent 记住一条偏好，
 再开新会话问相关问题，`memory_search` 应能找回；`/memory dream` 应把每日笔记整理进 `digest/`。
 面板在 **设置 → 长期记忆**；若刚新增了客户端半边，先刷新页面。
