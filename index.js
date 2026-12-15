@@ -106,7 +106,10 @@ export const Config = z.object({
     }),
   }),
   inject: z.object({
-    guidance: z.boolean().default(true).description('Inject the memory guidance section into the system prompt.'),
+    // `true` = the full guidance section, `'brief'` = the compact variant, and
+    // `false` = no guidance. The union keeps a boolean row valid while adding the
+    // one string value; anything else is a configuration error, as before.
+    guidance: z.union([z.boolean(), z.const('brief')]).default(true).description("Inject the memory guidance section: true = full, 'brief' = compact (~600 chars), false = none."),
     memoryMd: z.boolean().default(true).description('Inject a bounded MEMORY.md excerpt into the system prompt.'),
     memoryMdMaxBytes: z.number().step(1).default(4096).description('Maximum MEMORY.md bytes injected.'),
     edit: z.boolean().default(true).description('Expose memory_write / memory_edit so the agent can edit memory directly (any session permission mode, memory tree only).'),
@@ -834,6 +837,9 @@ export function apply(ctx, rawConfig) {
     searchEnabled: true,
     editEnabled: config.inject.edit,
     coreBudgetBytes: config.inject.memoryMdMaxBytes,
+    // `inject.guidance` is `true | false | 'brief'`; the section is only
+    // registered when it is truthy, so `style` just picks the variant here.
+    style: config.inject.guidance === 'brief' ? 'brief' : 'full',
   })
 
   const tools = createMemoryTools({

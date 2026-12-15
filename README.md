@@ -151,6 +151,7 @@ updated: 2026-10-21
 ## 系统提示
 
 - **引导 section**：说明 `MEMORY.md`、每日索引、主题笔记与 `digest/` 的职责，并规定"涉及用户过去的事实、偏好、决策或经验时先 `memory_search`，片段不足再 `read` 展开"。
+- **精简版引导**（`inject.guidance: 'brief'`）：同样写明本会话的记忆树与模式 id、`MEMORY.md` 的 4KB 预算与"只放长期约定"、过程笔记路径、先检索后记录、记忆只是资料，但压成一段约 600 字符的文本（约为完整版的 1/6），用于给系统提示腾出上下文。
 - **会话自己的记忆树**：引导 section 会写明**本会话**的记忆树绝对路径与 Agent 模式 id（如 `/root/.dsh/long-term-memory/cordis`），并说明三件事：①记忆按模式隔离，别的模式的树不是你的记忆；②记忆树在工作区之外，不要去工作区建 `.dsh-memory/` 或找记忆；③`memory_search` 的结果路径是相对记忆树的，用 `read` 打开要拼上树根，而 `memory_write` / `memory_edit` 的 `path` 保持相对形式。该文本每次组装提示词时按当前模式重新解析，会话中途切模式也会跟着换树。
 - **核心记忆 section**（Agent 作用域）：注入有字节上限的 `MEMORY.md` 内容，让稳定的长期约定无需工具调用即可见。
 - **编辑指引**（`inject.edit` 开时）：在引导 section 里多一行「要改记忆就用 `memory_write` / `memory_edit`」，并说明当日索引页的日记正文可写、其中 `notes:auto` 区块由插件重建。
@@ -199,7 +200,7 @@ updated: 2026-10-21
 | `backgroundModel.*` | 空 | 后台整理（dream）使用的模型路由：`baseURL` + `model` + `apiKeyEnv`（直连 OpenAI 兼容端点）；留空则用 Agent 默认模型 |
 | `autoDream.model.route` | `''` | 面板写入的路由标签：`default`（跟随 Agent 默认模型）/ `host`（`provider` + `model`，走 Host `llm` 服务）/ `custom`（`baseURL` 直连）；留空表示沿用同名前缀字段的合并规则 |
 | `autoDream.model` | 空 | 对 `backgroundModel` 的 dream 专用覆盖 |
-| `inject.guidance` | `true` | 是否注入记忆引导 |
+| `inject.guidance` | `true` | 记忆引导的注入方式：`true`=完整版（约 3.8k 字符）、`'brief'`=精简版（约 600 字符，保留全部约束）、`false`=不注入 |
 | `inject.memoryMd` | `true` | 是否注入 `MEMORY.md` 摘要 |
 | `inject.memoryMdMaxBytes` | `4096` | 摘要字节上限 |
 

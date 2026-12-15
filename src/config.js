@@ -93,6 +93,14 @@ export const DEFAULT_CONFIG = Object.freeze({
     },
   },
   inject: {
+    /**
+     * Memory guidance in the system prompt.
+     *
+     * `true` injects the full section; `'brief'` injects the compact ~600-character
+     * variant (same invariants, a fifth of the tokens); `false` injects nothing.
+     * Only the exact string `'brief'` selects the compact variant, so an existing
+     * `guidance: true` row keeps the full text.
+     */
     guidance: true,
     memoryMd: true,
     memoryMdMaxBytes: 4096,
@@ -144,6 +152,23 @@ function cleanDirName(value, fallback) {
   const text = typeof value === 'string' ? value.trim().replace(/^[/\\]+|[/\\]+$/g, '') : ''
   if (text.length === 0 || text.includes('..')) return fallback
   return text
+}
+
+/**
+ * Normalize an `inject.guidance` value.
+ *
+ * Accepted values: `true` (full guidance), `'brief'` (compact variant), and
+ * `false` (no guidance). The string is matched case-insensitively and trimmed,
+ * because it usually arrives from YAML. Anything else falls back to `true`, so a
+ * legacy boolean row — or a typo — never silently disables the section.
+ *
+ * @param {unknown} value - raw configured value.
+ * @returns {true | false | 'brief'} normalized guidance mode.
+ */
+export function normalizeGuidance(value) {
+  if (value === false) return false
+  if (typeof value === 'string' && value.trim().toLowerCase() === 'brief') return 'brief'
+  return true
 }
 
 /**
@@ -335,7 +360,7 @@ export function resolveConfig(raw) {
       },
     },
     inject: {
-      guidance: merged.inject.guidance !== false,
+      guidance: normalizeGuidance(merged.inject.guidance),
       memoryMd: merged.inject.memoryMd !== false,
       memoryMdMaxBytes: clampInt(merged.inject.memoryMdMaxBytes, DEFAULT_CONFIG.inject.memoryMdMaxBytes, 0, 65536),
       edit: merged.inject.edit !== false,
