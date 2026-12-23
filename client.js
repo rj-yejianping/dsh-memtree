@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useCallback, useMemo, useRef } = React
 
     // Shown in the page header so a stale browser bundle is obvious at a glance.
-    const PANEL_VERSION = '0.21.0'
+    const PANEL_VERSION = '0.21.1'
     const ZH = (navigator.language || 'en').toLowerCase().startsWith('zh')
     const TEXT = {
       zh: {
@@ -284,7 +284,6 @@ window.__ModuleLoader__.load({
         shareMemory: '共享记忆',
         shareOwn: '独立（不共享）',
         shareWith: '共享自',
-        sharedFrom: '共享自',
         noMemory: '尚无记忆',
         hasMemory: '已有记忆',
       },
@@ -542,7 +541,6 @@ window.__ModuleLoader__.load({
         shareMemory: 'Share memory',
         shareOwn: 'Independent (not shared)',
         shareWith: 'Share with',
-        sharedFrom: 'Shared from',
         noMemory: 'no memory yet',
         hasMemory: 'has memory',
       },
@@ -3562,13 +3560,6 @@ window.__ModuleLoader__.load({
                   .filter((other) => other.id !== row.id)
                   .map((other) => h('option', { key: other.id, value: other.id }, `${TEXT.shareWith} ${other.name}`)),
               ),
-              row.sharedWith
-                ? h(
-                    'small',
-                    { className: 'ltm-mono' },
-                    `${TEXT.sharedFrom} ${presetRows.find((other) => other.id === row.sharedWith)?.name ?? row.sharedWith}`,
-                  )
-                : null,
             ),
           ),
         ),
