@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useCallback, useMemo, useRef } = React
 
     // Shown in the page header so a stale browser bundle is obvious at a glance.
-    const PANEL_VERSION = '0.21.1'
+    const PANEL_VERSION = '0.21.2'
     const ZH = (navigator.language || 'en').toLowerCase().startsWith('zh')
     const TEXT = {
       zh: {
@@ -887,7 +887,7 @@ window.__ModuleLoader__.load({
       '.ltm-check small{flex:1 1 100%;padding-left:24px;color:var(--ltm-ink-3);font-size:12px;line-height:1.5}',
       '.ltm-mode-row{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;border-top:1px solid var(--ltm-line);padding:10px 0}',
       '.ltm-mode-row .ltm-check{flex:1 1 220px;border-top:0;padding:0}',
-      '.ltm-mode-row .ltm-select{max-width:240px}',
+      '.ltm-mode-row .ltm-select{flex:none;width:200px;margin-left:auto}',
       '.ltm-actions{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:8px;border-top:1px solid var(--ltm-line);padding:12px 0 4px}',
       '.ltm-actions .ltm-saved{flex:1 1 160px;min-width:0;color:var(--ltm-accent);font-size:12px;line-height:1.5}',
       '.ltm-reset{appearance:none;border:0;background:none;padding:0;color:var(--ltm-ink-2);font-size:12px;line-height:1.5;cursor:pointer}',
