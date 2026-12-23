@@ -40,7 +40,14 @@ function textOf(value) {
  * @param {boolean} [options.editEnabled] - also register the two memory-editing tools.
  * @returns {Array<object>} tool definitions ready for `ctx.tools.register(...)`.
  */
-export function createMemoryTools({ runtimeFor, config, language, editEnabled = false }) {
+const coreFields = {
+  action: { type: 'string', description: 'Core action: add (default), update, supersede, or retire.' },
+  entryId: { type: 'string', description: 'Existing core entry ID for update, supersede, or retire.' },
+  kind: { type: 'string', description: 'Core kind: preference, red_line, convention, or stable_fact.' },
+  reason: { type: 'string', description: 'Short reason for the core change; required for retire.' },
+}
+
+export function createMemoryTools({ runtimeFor, workspaceFor, nudge, config, language, editEnabled = false }) {
   const lang = language === 'zh' ? 'zh' : 'en'
 
   const memorySearch = defineTool({
@@ -124,11 +131,8 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
   const memoryDream = defineTool({
     name: 'memory_dream',
     description:
-      'Consolidate recent daily memory notes into long-term knowledge nodes under the digest directory '
-      + '(personal / procedure / wiki). Each affected node receives exactly one action: CREATE, CORROBORATE, '
-      + 'REFINE, or CORRECT, with Auto Link wikilinks and a Sources section. Daily notes and MEMORY.md are never '
-      + 'rewritten. Run it when the user asks to tidy memory, or after several days of accumulated notes; use '
-      + 'dryRun to preview the planned actions without writing.',
+      'Tidy memory: consolidate daily notes into digest nodes and review a bounded set of existing core entries when due. '
+      + 'Daily notes are not rewritten. Core review never modifies protected entries. Use dryRun to preview changes.',
     parameters: {
       dryRun: {
         type: 'boolean',
@@ -179,6 +183,7 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
             },
           },
           summary: { type: 'string', required: true },
+          coreReview: { type: 'json' },
         },
       },
       render: (_args, value) => textOf(value.summary),
@@ -208,6 +213,7 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
           reason: action.reason ?? '',
         })),
         summary: outcome.summary,
+        ...(outcome.coreReview ? { coreReview: outcome.coreReview } : {}),
       }
     },
     presentCall: (args) => ({
@@ -224,29 +230,46 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
       'Report the long-term memory layout, file counts, index size, and last consolidation watermark for the '
       + 'current Agent mode; `root` is the memory tree this session reads and writes. '
       + 'Use it to verify that memory is enabled, to see where files live, or before cleaning up stale memory.',
-    parameters: {},
+    parameters: {
+      includeCoreEntries: { type: 'boolean', description: 'List active core entries and their IDs before a structured update, supersede, or retire.' },
+    },
     output: {
       schema: {
         type: 'object',
         additionalProperties: false,
         properties: {
+          activeCoreEntries: { type: 'array', items: { type: 'json' } },
           root: { type: 'string', required: true },
           memoryMdBytes: { type: 'integer', required: true },
+          coreEntries: { type: 'integer' },
+          coreSections: { type: 'array', items: { type: 'json' } },
+          coreBytes: { type: 'integer' },
+          coreLimit: { type: 'integer' },
+          pressure: { type: 'json' },
+          lastCoreReviewAt: { type: 'string' },
+          lastCoreReviewSummary: { type: 'json' },
           dailyNotes: { type: 'integer', required: true },
           topicNotes: { type: 'integer', required: true },
           digestNodes: { type: 'integer', required: true },
           chunks: { type: 'integer', required: true },
           lastDreamAt: { type: 'string', required: true },
           embeddings: { type: 'string', required: true },
+          citations: { type: 'json' },
           summary: { type: 'string', required: true },
         },
       },
       render: (_args, value) => textOf(value.summary),
     },
-    async execute(_args, exec) {
+    async execute(args, exec) {
       const runtime = await runtimeFor(exec.agent)
       if (runtime === undefined) throw new Error('memory_status requires an owning agent session')
-      return await runtime.status()
+      const status = await runtime.status()
+      if (args.includeCoreEntries !== true) return status
+      const snapshot = await runtime.core.readEntries()
+      if (!snapshot.ok) throw new Error('[core_rejected:core_unavailable] Cannot read active core entries.')
+      const activeCoreEntries = snapshot.entries.filter((entry) => entry.status === 'active').map(({ id, kind, text, protected: isProtected }) => ({ id, kind, text, protected: isProtected === true }))
+      const summary = [status.summary, ...activeCoreEntries.map(({ id, kind, text, protected: isProtected }) => `- ${id} (${kind}${isProtected ? ', protected' : ''}): ${text}`)].join('\n')
+      return { ...status, activeCoreEntries, summary }
     },
     presentCall: () => ({
       card: 'generic',
@@ -259,22 +282,18 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
   const memoryWrite = defineTool({
     name: 'memory_write',
     description:
-      'Create or update a file in the personal knowledge base (MEMORY.md, a daily note or journal page, or a digest node). '
-      + 'Use it when the user asks you to remember, record, or update something long-lived. '
-      + 'It writes the memory tree directly, so it works in any session permission mode, and it may only '
-      + 'touch the memory tree of the current Agent mode: paths resolve inside that tree, and derived metadata is refused. '
-      + 'Nothing is summarized automatically: when the conversation produced something durable (a preference, a decision, '
-      + 'a settled fact, a runbook step), decide yourself that it is worth keeping and write it here.',
+      'Proactively record worthwhile memory from the current conversation. Use a daily note for project decisions or progress; skip trivial details. '
+      + 'Use structured core actions only for durable rules that apply across workspaces. Never store secrets or turn memory into skills. '
+      + 'Fulfill explicit remember requests through this tool, not just by acknowledging them.',
     parameters: {
-      path: {
-        type: 'string',
-        required: true,
-        description: 'Path relative to this session\'s memory tree (an absolute path is accepted only inside that tree), ending in .md — `MEMORY.md`, `memory/<YYYY-MM-DD>.md`, `memory/<YYYY-MM-DD>/<topic>.md`, or `digest/<personal|procedure|wiki>/<topic>.md`.',
-      },
-      content: {
-        type: 'string',
-        required: true,
-        description: 'Markdown to store. Existing frontmatter is preserved; a new file gets `name`/`description`, and you may supply your own frontmatter block.',
+      target: { type: 'string', description: 'note, digest, or core; inferred from path if omitted.' },
+      path: { type: 'string', description: 'Required for notes and digest nodes; relative to the memory root. Omit for core.' },
+      content: { type: 'string', description: 'Markdown for a note; one short rule for a core write.' },
+      ...coreFields,
+      operations: {
+        type: 'array',
+        description: 'Optional batch of core actions, instead of individual action fields.',
+        items: { type: 'object', additionalProperties: false, properties: { ...coreFields, content: { type: 'string' } } },
       },
       append: {
         type: 'boolean',
@@ -292,7 +311,13 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
         properties: {
           path: { type: 'string', required: true },
           action: { type: 'string', required: true },
+          target: { type: 'string', required: true },
+          entryId: { type: 'string' },
+          entryIds: { type: 'array', items: { type: 'string' } },
+          redirectedFrom: { type: 'string' },
+          reasonCode: { type: 'string' },
           bytes: { type: 'integer', required: true },
+          core: { type: 'json' },
           summary: { type: 'string', required: true },
         },
       },
@@ -301,23 +326,21 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
     async execute(args, exec) {
       const runtime = await runtimeFor(exec.agent)
       if (runtime === undefined) throw new Error('memory_write requires an owning agent session')
-      const append = args.append === true
-      const outcome = await runtime.writeMemoryFile(args.path, args.content, {
-        append,
-        description: typeof args.description === 'string' ? args.description : '',
-      })
-      await runtime.refreshAfterEdit(outcome.path)
-      const label = lang === 'zh'
-        ? { created: '已创建', updated: '已更新', appended: '已追加' }[outcome.action]
-        : { created: 'Created', updated: 'Updated', appended: 'Appended' }[outcome.action]
-      const coreNote = outcome.core ? ` · ${formatCoreUsage(lang, outcome.core)}` : ''
+      const outcome = await runtime.writeMemory(args, workspaceFor?.(exec.agent))
+      const content = args.content ?? args.operations?.map((operation) => operation.content ?? '').join(' ')
+      nudge?.markResolved(exec.agent, { tool: 'memory_write', callId: exec.callId, content, path: outcome.path, action: outcome.action })
+      const fallback = lang === 'zh' ? `已写入 ${outcome.path}` : `Written to ${outcome.path}`
+      const redirect = lang === 'zh' ? `未进入核心记忆（${outcome.reasonCode}）；` : `Not added to core (${outcome.reasonCode}); `
       return {
         path: outcome.path,
+        target: outcome.target,
         action: outcome.action,
         bytes: outcome.bytes,
-        summary: lang === 'zh'
-          ? `${label}记忆文件 ${outcome.path}（${outcome.bytes} 字节），检索索引已刷新${coreNote}`
-          : `${label} memory file ${outcome.path} (${outcome.bytes} bytes); search index refreshed${coreNote}`,
+        ...(outcome.entryId ? { entryId: outcome.entryId } : {}),
+        ...(outcome.entryIds ? { entryIds: outcome.entryIds } : {}),
+        ...(outcome.redirectedFrom ? { redirectedFrom: outcome.redirectedFrom, reasonCode: outcome.reasonCode } : {}),
+        ...(outcome.core ? { core: outcome.core } : {}),
+        summary: outcome.summary ?? `${outcome.redirectedFrom ? redirect : ''}${fallback}`,
       }
     },
     presentCall: (args) => ({
@@ -375,6 +398,7 @@ export function createMemoryTools({ runtimeFor, config, language, editEnabled = 
         replaceAll: args.replaceAll === true,
       })
       await runtime.refreshAfterEdit(outcome.path)
+      nudge?.markResolved(exec.agent, { tool: 'memory_edit', callId: exec.callId, content: args.newString, path: outcome.path, action: 'updated' })
       const coreNote = outcome.core ? ` · ${formatCoreUsage(lang, outcome.core)}` : ''
       return {
         path: outcome.path,

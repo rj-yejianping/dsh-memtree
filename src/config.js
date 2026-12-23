@@ -52,6 +52,16 @@ export const DEFAULT_CONFIG = Object.freeze({
   },
   /** Keep one global memory tree per Agent mode. */
   perPreset: true,
+  /**
+   * Shared-memory aliases: `{ modeId: targetModeId }`.
+   *
+   * An aliased mode reads and writes the target mode's tree instead of its own
+   * `<root>/<mode>/` directory, so e.g. `{ 'claude-code': 'standard' }` makes
+   * both modes share one memory. Chains are followed; cycles are collapsed to
+   * one canonical member so every mode in the cycle still shares one tree.
+   * Ignored when `perPreset` is false (everything already shares the base root).
+   */
+  modeAliases: {},
   /** Background summarization models; an empty route falls back to the Agent default. */
   backgroundModel: {
     baseURL: '',
@@ -63,7 +73,7 @@ export const DEFAULT_CONFIG = Object.freeze({
     // also retries a truncated empty reply with a larger budget.
     maxTokens: 8192,
     temperature: 0.2,
-    timeoutMs: 240000,
+    timeoutMs: 600000,
   },
   // Nightly consolidation. Daily at 04:00 local time (off-peak pricing) and at
   // most four changed notes per run; a small model budget keeps one night
@@ -76,7 +86,38 @@ export const DEFAULT_CONFIG = Object.freeze({
     minChangedNotes: 1,
     maxNotesPerRun: 4,
     maxDigestNodes: 40,
-    model: { maxTokens: 8192, timeoutMs: 240000 },
+    coreReview: {
+      enabled: true,
+      reviewEveryDays: 7,
+      minAgeDays: 90,
+      revisitAfterDays: 90,
+      integrityMinAgeDays: 14,
+      maxCandidatesPerRun: 8,
+      maxChangesPerRun: 3,
+      pressureMaxChangesPerRun: 8,
+      protectKinds: ['red_line'],
+    },
+    model: { maxTokens: 8192, timeoutMs: 600000 },
+  },
+  write: {
+    core: {
+      enforce: true,
+      maxEntryBytes: 280,
+      duplicateSimilarity: 0.85,
+      conflictSimilarity: 0.60,
+      redirectTransient: true,
+      redirectWorkspaceSpecific: true,
+      maxBatchOperations: 8,
+    },
+  },
+  nudge: {
+    enabled: true,
+    soft: true,
+    cooldownSteps: 4,
+    maxPerTurn: 1,
+    maxPerSession: 8,
+    steerOnExplicitMiss: true,
+    contextPressureRatio: 0,
   },
   search: {
     maxResults: 8,
@@ -278,6 +319,72 @@ function normalizePresetList(value, fallback) {
   return out
 }
 
+/**
+ * Sanitize one Agent mode id into the directory-safe segment used under the
+ * memory root. Mirrors what {@link resolvePresetRoot} has always done, so alias
+ * keys/targets line up with the directory names even when a mode id contains
+ * spaces or punctuation.
+ *
+ * @param {unknown} preset - raw mode id.
+ * @returns {string} directory segment (may be empty).
+ */
+export function normalizeModeId(preset) {
+  return String(preset ?? '').trim().replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '')
+}
+
+/**
+ * Normalize a shared-memory alias map.
+ *
+ * Drops non-object input, empty ids and self-aliases. The values are kept as
+ * raw targets; chain/cycle handling happens in {@link effectivePresetId} so a
+ * later alias change can be resolved against the latest map.
+ *
+ * @param {unknown} value - raw `modeAliases` value from config or overrides.
+ * @returns {Record<string, string>} detached alias map.
+ */
+export function normalizeModeAliases(value) {
+  /** @type {Record<string, string>} */
+  const out = {}
+  if (!isPlainObject(value)) return out
+  for (const [key, target] of Object.entries(value)) {
+    const from = normalizeModeId(key)
+    const to = normalizeModeId(target)
+    if (from.length === 0 || to.length === 0 || from === to) continue
+    out[from] = to
+  }
+  return out
+}
+
+/**
+ * Resolve the effective mode id whose tree one mode uses.
+ *
+ * Follows `config.modeAliases` until a mode without an alias. A cycle is
+ * collapsed onto the lexicographically smallest id in the cycle, so all modes
+ * in the cycle resolve to the *same* directory (independent of which one asked)
+ * rather than swapping trees.
+ *
+ * @param {object} config - normalized config (or anything with `modeAliases`).
+ * @param {unknown} preset - raw mode id.
+ * @returns {string} effective mode id (empty when the input has no usable id).
+ */
+export function effectivePresetId(config, preset) {
+  const id = normalizeModeId(preset)
+  if (id.length === 0) return ''
+  const aliases = isPlainObject(config?.modeAliases) ? config.modeAliases : {}
+  const path = [id]
+  let current = id
+  while (true) {
+    const next = normalizeModeId(aliases[current])
+    if (next.length === 0) return current
+    const at = path.indexOf(next)
+    if (at >= 0) {
+      return [...path.slice(at)].sort()[0]
+    }
+    path.push(next)
+    current = next
+  }
+}
+
 function normalizeModel(value, fallback = {}) {
   const source = isPlainObject(value) ? value : {}
   const base = isPlainObject(fallback) ? fallback : {}
@@ -306,7 +413,7 @@ function normalizeModel(value, fallback = {}) {
     model: pickString('model'),
     maxTokens: pickNumber('maxTokens', 1, 200000),
     temperature: pickNumber('temperature', 0, 2),
-    timeoutMs: pickNumber('timeoutMs', 1000, 600000) ?? 60000,
+    timeoutMs: pickNumber('timeoutMs', 1000, 600000) ?? 600000,
   }
 }
 
@@ -319,6 +426,19 @@ export function resolveConfig(raw) {
   const merged = mergeDeep(DEFAULT_CONFIG, raw ?? {})
   const language = merged.language === 'zh' || merged.language === 'en' ? merged.language : 'auto'
   const root = typeof merged.root === 'string' && merged.root.trim().length > 0 ? merged.root.trim() : DEFAULT_CONFIG.root
+  const defaults = DEFAULT_CONFIG.autoDream.coreReview
+  const review = merged.autoDream.coreReview ?? defaults
+  const core = merged.write?.core ?? DEFAULT_CONFIG.write.core
+  const nudge = merged.nudge ?? DEFAULT_CONFIG.nudge
+  const maxCandidates = clampInt(review.maxCandidatesPerRun, defaults.maxCandidatesPerRun, 1, 16)
+  const maxChanges = clampInt(review.maxChangesPerRun, defaults.maxChangesPerRun, 0, maxCandidates)
+  let duplicateSimilarity = clampNumber(core.duplicateSimilarity, 0.85, 0.01, 1)
+  let conflictSimilarity = clampNumber(core.conflictSimilarity, 0.60, 0.01, 1)
+  if (conflictSimilarity >= duplicateSimilarity) {
+    duplicateSimilarity = 0.85
+    conflictSimilarity = 0.60
+  }
+  const kinds = ['preference', 'red_line', 'convention', 'stable_fact']
   return {
     root,
     language,
@@ -331,6 +451,7 @@ export function resolveConfig(raw) {
       subagents: merged.scope?.subagents === 'include' ? 'include' : 'exclude',
     },
     perPreset: merged.perPreset !== false,
+    modeAliases: normalizeModeAliases(merged.modeAliases),
     backgroundModel: normalizeModel(merged.backgroundModel, DEFAULT_CONFIG.backgroundModel),
     autoDream: {
       enabled: merged.autoDream.enabled !== false,
@@ -341,6 +462,37 @@ export function resolveConfig(raw) {
       maxNotesPerRun: clampInt(merged.autoDream.maxNotesPerRun, DEFAULT_CONFIG.autoDream.maxNotesPerRun, 1, 100),
       maxDigestNodes: clampInt(merged.autoDream.maxDigestNodes, DEFAULT_CONFIG.autoDream.maxDigestNodes, 1, 500),
       model: normalizeModel(merged.autoDream.model, {}),
+      coreReview: {
+        enabled: review.enabled !== false,
+        reviewEveryDays: clampInt(review.reviewEveryDays, 7, 1, 365),
+        minAgeDays: clampInt(review.minAgeDays, 90, 0, 3650),
+        revisitAfterDays: clampInt(review.revisitAfterDays, 90, 1, 3650),
+        integrityMinAgeDays: clampInt(review.integrityMinAgeDays, 14, 0, 3650),
+        maxCandidatesPerRun: maxCandidates,
+        maxChangesPerRun: maxChanges,
+        pressureMaxChangesPerRun: clampInt(review.pressureMaxChangesPerRun, 8, maxChanges, maxCandidates),
+        protectKinds: [...new Set(['red_line', ...(Array.isArray(review.protectKinds) ? review.protectKinds.filter((kind) => kinds.includes(kind)) : [])])],
+      },
+    },
+    write: {
+      core: {
+        enforce: core.enforce !== false,
+        maxEntryBytes: clampInt(core.maxEntryBytes, 280, 64, 512),
+        duplicateSimilarity,
+        conflictSimilarity,
+        redirectTransient: core.redirectTransient !== false,
+        redirectWorkspaceSpecific: core.redirectWorkspaceSpecific !== false,
+        maxBatchOperations: clampInt(core.maxBatchOperations, 8, 1, 16),
+      },
+    },
+    nudge: {
+      enabled: nudge.enabled !== false,
+      soft: nudge.soft !== false,
+      cooldownSteps: clampInt(nudge.cooldownSteps, 4, 0, 100),
+      maxPerTurn: clampInt(nudge.maxPerTurn, 1, 0, 4),
+      maxPerSession: clampInt(nudge.maxPerSession, 8, 0, 100),
+      steerOnExplicitMiss: nudge.steerOnExplicitMiss !== false,
+      contextPressureRatio: clampNumber(nudge.contextPressureRatio, 0, 0, 0.99),
     },
     search: {
       maxResults: clampInt(merged.search.maxResults, DEFAULT_CONFIG.search.maxResults, 1, 50),
@@ -397,7 +549,7 @@ export function dshHome() {
 export function resolvePresetRoot(config, preset, options = {}) {
   const base = isAbsolute(config.root) ? normalizePath(config.root) : resolve(dshHome(), config.root)
   if (config.perPreset === false) return base
-  const id = String(preset ?? '').trim().replace(/[^\p{L}\p{N}._-]+/gu, '-').replace(/^[-.]+|[-.]+$/g, '')
+  const id = effectivePresetId(config, preset)
   return id.length === 0 ? base : resolve(base, id)
 }
 
@@ -545,6 +697,12 @@ export function applyOverrides(config, overrides) {
     const interval = overrideNumber(dream.intervalMinutes, 0, 7 * 24 * 60)
     if (interval !== undefined) config.autoDream.intervalMinutes = Math.trunc(interval)
     if (typeof dream.dailyAt === 'string') config.autoDream.dailyAt = normalizeClock(dream.dailyAt)
+  }
+
+  // Panel-stored sharing map replaces the row's map as a whole: a map merged
+  // field-by-field could never remove an alias set in YAML from the panel.
+  if (isPlainObject(overrides?.modeAliases)) {
+    config.modeAliases = normalizeModeAliases(overrides.modeAliases)
   }
   return config
 }

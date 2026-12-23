@@ -17,15 +17,19 @@
  */
 
 import { readFileSync, statSync } from 'node:fs'
-import { isAbsolute, join, normalize } from 'node:path'
+import { basename, isAbsolute, join, normalize } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 
-import { CREDENTIAL_GROUPS, DEFAULT_CONFIG, applyOverrides, isCredentialRefName, mergedModel, normalizeApiKeyEnv, repairOverridesDocument, resolveBaseRoot, resolveConfig, resolvePresetRoot } from './src/config.js'
+import { CREDENTIAL_GROUPS, DEFAULT_CONFIG, applyOverrides, isCredentialRefName, mergedModel, normalizeApiKeyEnv, normalizeModeAliases, normalizeModeId, repairOverridesDocument, resolveBaseRoot, resolveConfig, resolvePresetRoot } from './src/config.js'
 import { MemoryStore } from './src/store.js'
 import { MemoryIndexer } from './src/indexer.js'
 import { MemorySearch } from './src/search.js'
 import { LlmHelper } from './src/llm.js'
 import { AutoDream } from './src/auto-dream.js'
+import { CoreMemoryService, createProtectedConfirmation, renderCoreForInjection, workspaceIdFor } from './src/core-memory.js'
+import { CoreReviewService } from './src/core-review.js'
+import { createNudgeService, installNudge } from './src/nudge.js'
+import { CitationStatsStore, latestAssistantText } from './src/citation-stats.js'
 import { buildMemoryGuidance, resolveLanguage } from './src/prompts.js'
 import { createMemoryTools } from './src/tools.js'
 import { registerWebApi } from './src/web-api.js'
@@ -33,6 +37,7 @@ import { listModelChoices } from './src/models.js'
 import { PresetSettings, overridesFile, readOverridesSync, writeOverrides } from './src/settings.js'
 import { stringifyFrontmatter } from './src/markdown.js'
 import { coreBudgetMessage, coreUsage } from './src/core-budget.js'
+import { redactSecrets } from './src/redact.js'
 import { dailyDue, epochMs, localDate } from './src/time.js'
 
 /** Loader plugin name. */
@@ -60,6 +65,7 @@ export const Config = z.object({
     subagents: z.string().default(DEFAULT_CONFIG.scope.subagents).description("'exclude' = subagent sessions record no memory and get no prompt injection (any Agent mode); 'include' = treat them like top-level sessions."),
   }),
   perPreset: z.boolean().default(true).description('Keep one memory tree per Agent mode under the working directory.'),
+  modeAliases: z.dict(z.string()).default({}).description('Shared-memory aliases: map a mode id to the mode whose memory tree it uses, e.g. { "claude-code": "standard" }.'),
   backgroundModel: z.object({
     baseURL: z.string().default('').description('OpenAI-compatible base URL for background summarization; empty uses the Host llm route.'),
     apiKeyEnv: z.string().default('UNIAPI_API_KEY').description('Credential name resolved through the Host credential service.'),
@@ -67,7 +73,7 @@ export const Config = z.object({
     model: z.string().default('').description('Background model id.'),
     maxTokens: z.number().step(1).default(8192).description('Default output budget for background calls; reasoning models need headroom.'),
     temperature: z.number().default(0.2).description('Default sampling temperature for background calls.'),
-    timeoutMs: z.number().step(1).default(240000).description('Direct-endpoint request timeout; scaled up automatically for large output budgets.'),
+    timeoutMs: z.number().step(1).default(600000).description('Per-request timeout for direct endpoints; ignored on Host routes, scaled up automatically for large output budgets.'),
   }),
   autoDream: z.object({
     enabled: z.boolean().default(true).description('Allow Auto Dream consolidation.'),
@@ -78,15 +84,44 @@ export const Config = z.object({
     maxNotesPerRun: z.number().step(1).default(4).description('Maximum daily notes consolidated in one run (bounds one night of spend).'),
     maxDigestNodes: z.number().step(1).default(40).description('Maximum digest candidates considered per note.'),
     model: z.object({
-      route: z.string().default('').description("Where Auto Dream runs: 'default' (Agent default model), 'host' (a configured Host provider), 'custom' (the baseURL below), or '' for the legacy merge of the fields below."),
+      route: z.string().default('').description("Auto Dream model route: 'default', 'host', 'custom', or empty for inherited configuration."),
       baseURL: z.string().description('Override base URL for Auto Dream only.'),
       apiKeyEnv: z.string().description('Override credential name for Auto Dream only.'),
       provider: z.string().description('Override Host provider for Auto Dream only.'),
       model: z.string().description('Override model id for Auto Dream only.'),
       maxTokens: z.number().step(1).description('Override output budget.'),
       temperature: z.number().description('Override temperature.'),
-      timeoutMs: z.number().step(1).description('Override request timeout.'),
+      timeoutMs: z.number().step(1).description('Override per-request timeout for direct endpoints.'),
     }),
+    coreReview: z.object({
+      enabled: z.boolean().default(true),
+      reviewEveryDays: z.number().step(1).default(7),
+      minAgeDays: z.number().step(1).default(90),
+      revisitAfterDays: z.number().step(1).default(90),
+      integrityMinAgeDays: z.number().step(1).default(14),
+      maxCandidatesPerRun: z.number().step(1).default(8),
+      maxChangesPerRun: z.number().step(1).default(3),
+      pressureMaxChangesPerRun: z.number().step(1).default(8),
+      protectKinds: z.array(z.string()).default(['red_line']),
+    }),
+  }),
+  write: z.object({ core: z.object({
+    enforce: z.boolean().default(true),
+    maxEntryBytes: z.number().step(1).default(280),
+    duplicateSimilarity: z.number().default(0.85),
+    conflictSimilarity: z.number().default(0.60),
+    redirectTransient: z.boolean().default(true),
+    redirectWorkspaceSpecific: z.boolean().default(true),
+    maxBatchOperations: z.number().step(1).default(8),
+  }) }),
+  nudge: z.object({
+    enabled: z.boolean().default(true),
+    soft: z.boolean().default(true),
+    cooldownSteps: z.number().step(1).default(4),
+    maxPerTurn: z.number().step(1).default(1),
+    maxPerSession: z.number().step(1).default(8),
+    steerOnExplicitMiss: z.boolean().default(true),
+    contextPressureRatio: z.number().default(0).description('Proactive memory reminder when context usage reaches this ratio (0 = off, e.g. 0.85).'),
   }),
   search: z.object({
     maxResults: z.number().step(1).default(8).description('Maximum ranked files returned by memory_search.'),
@@ -184,6 +219,10 @@ export class MemoryRuntime {
       taskModel: () => routeFor('autoDream', 'dream'),
       resolveApiKey: deps.resolveCredential,
     })
+    this.core = new CoreMemoryService({ store: this.store, config: this.config, language: this.language, logger: this.logger })
+    this.coreReview = new CoreReviewService({ core: this.core, store: this.store, llm: this.dreamLlm, config: this.config, language: this.language, logger: this.logger })
+    this.citationStats = new CitationStatsStore({ store: this.store })
+    this.redirectWrites = Promise.resolve()
     this.autoDream = new AutoDream({
       store: this.store,
       indexer: this.indexer,
@@ -224,11 +263,11 @@ export class MemoryRuntime {
     try {
       const stat = statSync(path)
       if (stat.mtimeMs !== this.coreCache.mtimeMs) {
-        const text = readFileSync(path, 'utf8')
+        const text = renderCoreForInjection(readFileSync(path, 'utf8'))
         this.coreCache = { text, mtimeMs: stat.mtimeMs, bytes: Buffer.byteLength(text, 'utf8') }
       }
     } catch {
-      return this.coreCache.text
+      this.coreCache = { text: '', mtimeMs: -1, bytes: 0 }
     }
     return truncateText(this.coreCache.text, limit)
   }
@@ -240,11 +279,18 @@ export class MemoryRuntime {
   }
 
   /** Consolidate changed daily notes into long-term knowledge. */
-  async dream({ dryRun = false, force = false, maxNotes, signal } = {}) {
-    await this.ensure()
+  async reviewCore(options = {}) {
+    const result = await this.coreReview.run(options)
+    if (!options.dryRun && result.applied?.some(({ action }) => /^(demote|retire)$/i.test(action))) this.ensureIndexInBackground()
+    return result
+  }
+
+  async dream({ dryRun = false, force = false, maxNotes, signal, automatic = false } = {}) {
+    if (!dryRun) await this.ensure()
+    const coreReview = await this.reviewCore({ dryRun, force, signal, automatic })
     const outcome = await this.autoDream.run({ dryRun, force, maxNotes, signal })
     if (!dryRun && outcome.processed.length > 0) this.ensureIndexInBackground()
-    return { ...outcome, summary: this.formatDreamSummary(outcome, dryRun) }
+    return { ...outcome, coreReview, summary: [this.formatDreamSummary(outcome, dryRun), coreReview.due || coreReview.error ? coreReview.summary : ''].filter(Boolean).join('\n') }
   }
 
   /**
@@ -300,32 +346,63 @@ export class MemoryRuntime {
     const dreamAt = epochMs(meta?.lastRunAt)
     const chunks = (await this.indexer.ensure()).chunks ?? 0
     const memoryMd = this.coreMemoryText()
+    const state = await this.core.status()
+    const coreSections = Object.entries(state.sections ?? {}).map(([kind, section]) => ({ kind, title: kind, ...section }))
+    const coreEntries = coreSections.reduce((count, section) => count + (section.entries ?? 0), 0)
+    const coreLimit = state.limit ?? this.config.inject.memoryMdMaxBytes
+    const coreBytes = state.bytes ?? 0
     const embeddingsReady = await this.search.embeddingsReady()
+    const citations = await this.citationStats.read()
     const zh = this.language === 'zh'
+    const coreLabels = zh
+      ? { preference: '偏好', red_line: '红线', convention: '协作约定', stable_fact: '稳定事实' }
+      : { preference: 'preferences', red_line: 'red lines', convention: 'conventions', stable_fact: 'stable facts' }
+    const sectionUsage = coreSections.length === 0
+      ? (zh ? '无' : 'none')
+      : coreSections.map((section) => `${coreLabels[section.kind] ?? section.kind} ${section.bytes ?? 0} B/${section.entries ?? 0} ${zh ? '条' : 'entries'}`).join(zh ? '，' : ', ')
+    const pressureText = state.pressure
+      ? (zh
+          ? `待处理（超出 ${state.pressure.overByBytes ?? 0} B，清理阈值 ${state.pressure.thresholdBytes ?? 0} B）`
+          : `pending (over by ${state.pressure.overByBytes ?? 0} B, clear threshold ${state.pressure.thresholdBytes ?? 0} B)`)
+      : (zh ? '无' : 'none')
     const summary = zh
       ? [
           `记忆根目录：${this.root}`,
           `MEMORY.md：${Buffer.byteLength(memoryMd, 'utf8')} 字节（注入上限 ${this.config.inject.memoryMdMaxBytes}）`,
+          `核心记忆：${coreEntries} 条，${coreBytes}/${coreLimit} B；分节：${sectionUsage}`,
+          `压力状态：${pressureText}`,
           `每日索引：${dailyNotes} 个；主题笔记：${topicNotes} 个；长期知识节点：${digestNodes} 个`,
           `索引片段：${chunks} 个；向量检索：${embeddingsReady ? this.config.search.embeddings.model : '未启用'}`,
           `上次整理：${dreamAt > 0 ? new Date(dreamAt).toISOString() : '从未'}`,
+          `助手引用：${citations.totalCitations} 次（${citations.repliesWithCitations}/${citations.totalTurns} 轮回复含引用）`,
         ].join('\n')
       : [
           `Memory root: ${this.root}`,
           `MEMORY.md: ${Buffer.byteLength(memoryMd, 'utf8')} bytes (injection limit ${this.config.inject.memoryMdMaxBytes})`,
+          `Core memory: ${coreEntries} entries, ${coreBytes}/${coreLimit} B; sections: ${sectionUsage}`,
+          `Pressure: ${pressureText}`,
           `Daily index pages: ${dailyNotes}; topic notes: ${topicNotes}; digest nodes: ${digestNodes}`,
           `Indexed chunks: ${chunks}; embeddings: ${embeddingsReady ? this.config.search.embeddings.model : 'disabled'}`,
           `Last dream: ${dreamAt > 0 ? new Date(dreamAt).toISOString() : 'never'}`,
+          `Assistant citations: ${citations.totalCitations} (${citations.repliesWithCitations}/${citations.totalTurns} replies cited memory)`,
         ].join('\n')
     return {
       root: this.root,
       memoryMdBytes: Buffer.byteLength(memoryMd, 'utf8'),
+      coreEntries,
+      coreSections,
+      coreBytes: state.bytes ?? 0,
+      coreLimit,
+      pressure: state.pressure ?? null,
+      lastCoreReviewAt: state.lastCoreReviewAt ?? '',
+      lastCoreReviewSummary: state.lastSummary ?? null,
       dailyNotes,
       topicNotes,
       digestNodes,
       chunks,
       lastDreamAt: dreamAt > 0 ? new Date(dreamAt).toISOString() : '',
       embeddings: embeddingsReady ? this.config.search.embeddings.model : 'disabled',
+      citations,
       summary,
     }
   }
@@ -410,8 +487,53 @@ export class MemoryRuntime {
     return usage
   }
 
-  async writeMemoryFile(relPath, content, { append = false, description = '' } = {}) {
+  async writeMemory(args, ctx = {}) {
+    const rel = args.path === undefined ? undefined : this.editableRelPath(args.path)
+    const pathTarget = rel === undefined ? undefined : rel === 'MEMORY.md' ? 'core' : rel.startsWith(`${this.config.digestDir}/`) ? 'digest' : 'note'
+    const target = args.target ?? pathTarget ?? 'note'
+    if (!['note', 'digest', 'core'].includes(target) || (pathTarget && pathTarget !== target)) {
+      throw new Error('[memory_rejected:invalid_request] target does not match the memory path.')
+    }
+    if (target !== 'core' && ['operations', 'action', 'kind', 'entryId', 'reason'].some((key) => args[key] !== undefined)) {
+      throw new Error('[memory_rejected:invalid_request] structured operations require target=core.')
+    }
+    if (target === 'core' && this.config.write.core.enforce && (args.append !== undefined || args.description !== undefined)) {
+      throw new Error('[core_rejected:invalid_request] Use structured core actions instead of free-form append or overwrite.')
+    }
+    if (target !== 'core' || !this.config.write.core.enforce) {
+      const outcome = await this.writeMemoryFile(rel ?? (target === 'core' ? 'MEMORY.md' : undefined), args.content, args)
+      await this.refreshAfterEdit(outcome.path)
+      return { ...outcome, target, ...(outcome.redacted > 0 ? { summary: this._redactionSummary(outcome) } : {}) }
+    }
+    const result = await this.core.execute({ ...args, path: 'MEMORY.md' }, ctx)
+    if (!result.redirect) {
+      if (result.changed) this.ensureIndexInBackground()
+      return result
+    }
+    const scope = String(ctx.workspaceId ?? 'unscoped').replace(/[^a-zA-Z0-9_-]/g, '-')
+    const path = `${this.config.dailyDir}/${localDate(new Date())}/notes-${scope}.md`
+    const write = this.redirectWrites.then(async () => {
+      const outcome = await this.writeMemoryFile(path, result.content, {
+        append: true,
+        description: this.language === 'zh' ? '工作区笔记' : 'Workspace notes',
+        metadata: { workspace: ctx.workspaceId ?? '', workspace_name: ctx.workspaceName ?? '' },
+      })
+      await this.refreshAfterEdit(outcome.path)
+      return { ...outcome, target: 'note', redirectedFrom: 'core', reasonCode: result.reasonCode, ...(outcome.redacted > 0 ? { summary: this._redactionSummary(outcome) } : {}) }
+    })
+    this.redirectWrites = write.catch(() => {})
+    return write
+  }
+
+  _redactionSummary(outcome) {
+    return this.language === 'zh'
+      ? `已写入 ${outcome.path}（已脱敏 ${outcome.redacted} 处）`
+      : `Written to ${outcome.path} (${outcome.redacted} redaction(s))`
+  }
+
+  async writeMemoryFile(relPath, content, { append = false, description = '', metadata } = {}) {
     const rel = this.editableRelPath(relPath)
+    if (rel === 'MEMORY.md' && this.config.write.core.enforce) throw new Error('[core_rejected:core_requires_structured_write] Use memory_write(target=core) with a structured action.')
     const incoming = String(content ?? '')
     if (incoming.trim().length === 0) throw new Error('content must not be empty')
     // Seeding the layout first means MEMORY.md exists with its template header
@@ -433,12 +555,14 @@ export class MemoryRuntime {
       const body = append && existing !== undefined
         ? `${String(existing.body ?? '').trimEnd()}\n\n${incoming.trim()}\n`
         : `${incoming.trim()}\n`
-      text = stringifyFrontmatter(data, body)
+      text = stringifyFrontmatter({ ...data, ...metadata }, body)
     }
+    const redaction = redactSecrets(text)
+    text = redaction.text
     const core = this.guardCoreBudget(rel, text)
     await this.store.writeRaw(rel, text)
     const action = existing === undefined ? 'created' : (append && !hasOwnFrontmatter ? 'appended' : 'updated')
-    return { path: rel, action, bytes: Buffer.byteLength(text, 'utf8'), core }
+    return { path: rel, action, bytes: Buffer.byteLength(text, 'utf8'), core, redacted: redaction.count, redactionKinds: redaction.kinds }
   }
 
   /**
@@ -455,6 +579,7 @@ export class MemoryRuntime {
    */
   async editMemoryFile(relPath, oldString, newString, { replaceAll = false } = {}) {
     const rel = this.editableRelPath(relPath)
+    if (rel === 'MEMORY.md' && this.config.write.core.enforce) throw new Error('[core_rejected:core_requires_structured_write] Use memory_write(target=core) with a structured action.')
     const needle = String(oldString ?? '')
     if (needle.length === 0) throw new Error('oldString is required')
     const note = await this.store.readNote(rel)
@@ -466,10 +591,12 @@ export class MemoryRuntime {
     if (occurrences > 1 && replaceAll !== true) {
       throw new Error(`oldString occurs ${occurrences} times in ${rel}; pass a longer unique snippet or replaceAll: true`)
     }
-    const next = replaceAll === true ? text.split(needle).join(String(newString ?? '')) : text.replace(needle, String(newString ?? ''))
+    const redaction = redactSecrets(String(newString ?? ''))
+    const replacement = redaction.text
+    const next = replaceAll === true ? text.split(needle).join(replacement) : text.replace(needle, replacement)
     const core = this.guardCoreBudget(rel, next)
     await this.store.writeRaw(rel, next)
-    return { path: rel, replaced: replaceAll === true ? occurrences : 1, bytes: Buffer.byteLength(next, 'utf8'), core }
+    return { path: rel, replaced: replaceAll === true ? occurrences : 1, bytes: Buffer.byteLength(next, 'utf8'), core, redacted: redaction.count, redactionKinds: redaction.kinds }
   }
 
   /**
@@ -803,18 +930,20 @@ export function apply(ctx, rawConfig) {
 
   const runtimeFor = (agent) => {
     if (agent === undefined) return undefined
-    const cached = agentRuntimes.get(agent)
     const preset = presetFor(agent)
+    const root = resolvePresetRoot(config, preset)
+    const cached = agentRuntimes.get(agent)
     // The cache is keyed by Agent, but the memory tree is chosen by mode: a
     // session that switches mode mid-flight must move to the other tree on its
     // next operation, so a cached runtime for another preset is not reused.
-    if (cached !== undefined && cached.preset === preset) return cached
+    // The resolved root is part of the key too: editing `modeAliases` in the
+    // panel changes which tree a mode maps to without changing its preset id.
+    if (cached !== undefined && cached.preset === preset && cached.root === root) return cached.runtime
     const cwd = sessionCwd(agent)
     rememberCwd(cwd)
     lastPreset = preset
-    const runtime = runtimeForRoot(resolvePresetRoot(config, preset))
-    runtime.preset = preset
-    agentRuntimes.set(agent, runtime)
+    const runtime = runtimeForRoot(root)
+    agentRuntimes.set(agent, { preset, root, runtime })
     return runtime
   }
 
@@ -842,8 +971,26 @@ export function apply(ctx, rawConfig) {
     style: config.inject.guidance === 'brief' ? 'brief' : 'full',
   })
 
+  const enabledForAgent = async (agent) => Boolean(agent) && !(config.scope.subagents === 'exclude' && isSubagent(agent)) && await enabledFor(presetFor(agent))
+  const nudge = createNudgeService({ config, language, logger })
+  void installNudge(ctx, { nudge, enabledForAgent, config, language, logger })
+  ctx.on('agent/turn-stopping', async ({ agent, turn } = {}) => {
+    try {
+      if (!(await enabledForAgent(agent))) return
+      const replyText = latestAssistantText(agent, turn)
+      if (replyText.length === 0) return
+      await runtimeFor(agent).citationStats.record({ sessionId: agent?.session?.id, turn, replyText })
+    } catch (error) {
+      debug(`citation stats failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  })
   const tools = createMemoryTools({
-    runtimeFor,
+    runtimeFor: async (agent) => await enabledForAgent(agent) ? runtimeFor(agent) : undefined,
+    workspaceFor: (agent) => {
+      const cwd = sessionCwd(agent)
+      return { cwd, workspaceId: workspaceIdFor(cwd), workspaceName: cwd ? basename(cwd) : '', sessionId: agent.session?.id }
+    },
+    nudge,
     config,
     language,
     editEnabled: config.inject.edit,
@@ -1052,6 +1199,45 @@ export function apply(ctx, rawConfig) {
     logger?.warn?.(`[long-term-memory] repaired ${groups} in the overrides file: apiKeyEnv held a secret, not a credential name; renamed to ${target}`)
   }
 
+  /**
+   * Point one mode at another mode's memory tree (or detach it again).
+   *
+   * Stored in the panel-editable overrides file under `modeAliases` and
+   * applied to the live config immediately. A target that would close a cycle
+   * is refused here: aliases are meant to attach one mode to another tree, and
+   * a cycle would silently re-canonicalize both modes onto a third directory.
+   *
+   * @param {string} preset - mode being changed.
+   * @param {string} target - mode whose tree to share; empty = independent.
+   * @returns {Promise<{preset: string, target: string, aliases: Record<string, string>}>} applied state.
+   */
+  const setPresetAlias = async (preset, target) => {
+    const key = normalizeModeId(preset)
+    if (key.length === 0) throw new TypeError('a mode id is required')
+    const value = normalizeModeId(target)
+    const nextAliases = { ...(config.modeAliases ?? {}) }
+    if (value.length === 0 || value === key) {
+      delete nextAliases[key]
+    } else {
+      const seen = new Set()
+      let cursor = value
+      while (cursor.length > 0 && !seen.has(cursor)) {
+        if (cursor === key) {
+          throw new TypeError(language === 'zh'
+            ? `不能把 ${key} 共享到 ${value}：${value} 已经（直接或间接）共享到 ${key}，会形成循环。`
+            : `cannot share ${key} with ${value}: ${value} already shares with ${key}, which would form a cycle.`)
+        }
+        seen.add(cursor)
+        cursor = normalizeModeId(nextAliases[cursor])
+      }
+      nextAliases[key] = value
+    }
+    overrides = await writeOverrides({ ...overrides, modeAliases: nextAliases })
+    config.modeAliases = normalizeModeAliases(overrides.modeAliases)
+    debug(`mode alias saved: ${key} -> ${value.length > 0 && value !== key ? value : '(independent)'}`)
+    return { preset: key, target: value === key ? '' : value, aliases: { ...config.modeAliases } }
+  }
+
   registerWebApi({
     ctx,
     config,
@@ -1085,6 +1271,7 @@ export function apply(ctx, rawConfig) {
     currentPreset: () => lastPreset,
     readSettings: editableSettings,
     saveSettings: saveEditableSettings,
+    setPresetAlias,
     storeCredential,
     overridesFile,
     // Resolved per request: the panel may open before the llm service is up, and
@@ -1224,9 +1411,13 @@ export function apply(ctx, rawConfig) {
         commandCtx.commands.register({
           name: 'memory',
           description: language === 'zh'
-            ? '长期记忆：status、search <关键词>、dream [--dry-run] [--force]'
-            : 'Long-term memory: status, search <query>, dream [--dry-run] [--force]',
-          input: { hint: language === 'zh' ? 'status | search <关键词> | dream [--dry-run] [--force]' : 'status | search <query> | dream [--dry-run] [--force]' },
+            ? '长期记忆：status、search、dream、core list/edit/retire/restore'
+            : 'Long-term memory: status, search, dream, core list/edit/retire/restore',
+          input: {
+            hint: language === 'zh'
+              ? 'status | search <关键词> | dream [--dry-run] [--force] | core list [all|active|archived|retired] | core edit <id> <内容> | core retire <id> [原因] | core restore <id>'
+              : 'status | search <query> | dream [--dry-run] [--force] | core list [all|active|archived|retired] | core edit <id> <text> | core retire <id> [reason] | core restore <id>',
+          },
           handler: async ({ agent, rawInput }) => {
             const zh = language === 'zh'
             const runtime = runtimeFor(agent)
@@ -1241,6 +1432,13 @@ export function apply(ctx, rawConfig) {
             }
             const input = (rawInput ?? '').trim()
             const [command, ...rest] = input.split(/\s+/)
+            const sessionId = typeof agent?.session?.id === 'string' ? agent.session.id : ''
+            const hostCtx = (entryId) => ({
+              actor: 'system',
+              sessionId: sessionId || undefined,
+              now: new Date(),
+              confirmProtected: createProtectedConfirmation({ entryIds: [entryId] }),
+            })
             try {
               if (command === 'search' || command === 's') {
                 const query = rest.join(' ').trim()
@@ -1254,6 +1452,37 @@ export function apply(ctx, rawConfig) {
                 const outcome = await runtime.dream({ dryRun, force })
                 return { kind: 'success', text: outcome.summary }
               }
+              if (command === 'core' || command === 'c') {
+                const sub = (rest[0] ?? 'list').toLowerCase()
+                if (sub === 'list' || sub === 'ls') {
+                  const filter = (rest[1] ?? 'all').toLowerCase()
+                  const allowed = filter === 'active' ? ['active'] : filter === 'archived' ? ['archived', 'superseded'] : filter === 'retired' ? ['retired'] : null
+                  const snapshot = await runtime.core.readEntries()
+                  if (!snapshot.ok) return { kind: 'error', text: snapshot.reason ?? 'core unavailable' }
+                  const entries = snapshot.entries.filter((entry) => allowed === null || allowed.includes(entry.status))
+                  const body = entries.map((entry) => `- ${entry.id} [${entry.kind}/${entry.status}${entry.protected ? ', protected' : ''}] ${entry.text}${entry.archivedPath ? ` (${entry.archivedPath})` : ''}`).join('\n')
+                  return { kind: 'success', text: `${zh ? 'core 条目' : 'core entries'}（${entries.length}）\n${body || (zh ? '没有匹配的条目。' : 'No matching entries.')}` }
+                }
+                const entryId = rest[1]
+                if (entryId === undefined || entryId.length === 0) return { kind: 'error', text: zh ? '用法：/memory core list | edit <id> <内容> | retire <id> [原因] | restore <id>' : 'Usage: /memory core list | edit <id> <text> | retire <id> [reason] | restore <id>' }
+                if (sub === 'edit' || sub === 'update') {
+                  const content = rest.slice(2).join(' ').trim()
+                  if (content.length === 0) return { kind: 'error', text: zh ? '用法：/memory core edit <id> <内容>' : 'Usage: /memory core edit <id> <text>' }
+                  const outcome = await runtime.core.execute({ target: 'core', action: 'update', entryId, content, reason: 'edit via /memory core' }, hostCtx(entryId))
+                  return { kind: 'success', text: outcome.summary }
+                }
+                if (sub === 'retire') {
+                  const reason = rest.slice(2).join(' ').trim() || 'retire via /memory core'
+                  const outcome = await runtime.core.execute({ target: 'core', action: 'retire', entryId, reason }, hostCtx(entryId))
+                  return { kind: 'success', text: outcome.summary }
+                }
+                if (sub === 'restore') {
+                  const reason = rest.slice(2).join(' ').trim() || 'restore via /memory core'
+                  const outcome = await runtime.core.execute({ target: 'core', action: 'restore', entryId, reason }, hostCtx(entryId))
+                  return { kind: 'success', text: outcome.summary }
+                }
+                return { kind: 'error', text: zh ? '未知的 core 子命令。' : 'Unknown core subcommand.' }
+              }
               if (command === 'status' || command === 'st' || command === '') {
                 const status = await runtime.status()
                 return { kind: 'success', text: status.summary }
@@ -1261,8 +1490,8 @@ export function apply(ctx, rawConfig) {
               return {
                 kind: 'success',
                 text: zh
-                  ? '用法：/memory status | /memory search <关键词> | /memory dream [--dry-run] [--force]'
-                  : 'Usage: /memory status | /memory search <query> | /memory dream [--dry-run] [--force]',
+                  ? '用法：/memory status | search <关键词> | dream [--dry-run] [--force] | core list/edit/retire/restore'
+                  : 'Usage: /memory status | search <query> | dream [--dry-run] [--force] | core list/edit/retire/restore',
               }
             } catch (error) {
               return { kind: 'error', text: error instanceof Error ? error.message : String(error) }
@@ -1305,6 +1534,7 @@ export function apply(ctx, rawConfig) {
       }
     }
 
+    const pressureChecksInFlight = new Set()
     const runDreamForIdleAgents = ({ daily = false } = {}) => {
       for (const agent of ctx.agents.list()) {
         if (agent.status !== 'idle') continue
@@ -1324,7 +1554,7 @@ export function apply(ctx, rawConfig) {
             // it only reads notes and writes digest files.
             dreamsInFlight.add(runtime.root)
             void runtime
-              .dream({ signal: background.signal })
+              .dream({ signal: background.signal, automatic: true })
               .catch((error) => {
                 debug(`scheduled dream failed: ${error instanceof Error ? error.message : String(error)}`)
               })
@@ -1347,6 +1577,22 @@ export function apply(ctx, rawConfig) {
             lastDailyDate = localDate(now)
             debug(`scheduled dream (daily ${daily})`)
             runDreamForIdleAgents({ daily: true })
+          }
+          if (daily && config.autoDream.coreReview.enabled && config.write.core.enforce) {
+            for (const agent of ctx.agents.list()) {
+              if (agent.status !== 'idle') continue
+              void enabledForAgent(agent).then(async (enabled) => {
+                if (!enabled || agent.status !== 'idle' || background.signal.aborted) return
+                const runtime = runtimeFor(agent)
+                if (!runtime || dreamsInFlight.has(runtime.root) || pressureChecksInFlight.has(runtime.root)) return
+                pressureChecksInFlight.add(runtime.root)
+                try {
+                  await runtime.reviewCore({ pressureOnly: true, automatic: true, signal: background.signal })
+                } finally {
+                  pressureChecksInFlight.delete(runtime.root)
+                }
+              }).catch((error) => debug(`scheduled core review failed: ${error.message}`))
+            }
           }
           const minutes = config.autoDream.intervalMinutes
           if (minutes > 0) {

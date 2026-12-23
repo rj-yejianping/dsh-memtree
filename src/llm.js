@@ -341,7 +341,7 @@ export class LlmHelper {
       baseURL: taskModel.baseURL.replace(/\/+$/, ''),
       model,
       apiKeyEnv: typeof taskModel.apiKeyEnv === 'string' ? taskModel.apiKeyEnv : '',
-      timeoutMs: Number.isFinite(Number(taskModel.timeoutMs)) ? Number(taskModel.timeoutMs) : 60000,
+      timeoutMs: Number.isFinite(Number(taskModel.timeoutMs)) ? Number(taskModel.timeoutMs) : 600000,
     }
   }
 

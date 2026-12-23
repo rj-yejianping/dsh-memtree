@@ -14,12 +14,18 @@ function baseConfig() {
       apiKeyEnv: 'GATEWAY_KEY',
       maxTokens: 8192,
       temperature: 0.2,
-      timeoutMs: 240000,
+      timeoutMs: 600000,
     },
     autoDream: { model: { baseURL: '', provider: '', model: '' } },
     search: { embeddings: {} },
   }
 }
+
+test('Auto Dream defaults to a ten-minute per-request timeout', () => {
+  const config = resolveConfig({})
+  assert.equal(config.backgroundModel.timeoutMs, 600000)
+  assert.equal(mergedModel(config, 'autoDream').timeoutMs, 600000)
+})
 
 test('mergedModel inherits the shared endpoint when the panel stored no route', () => {
   const config = baseConfig()

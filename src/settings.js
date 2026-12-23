@@ -162,6 +162,7 @@ export function readOverridesSync({ logger } = {}) {
       memory: plain(parsed.memory),
       dream: plain(parsed.dream),
       rhythm: plain(parsed.rhythm),
+      modeAliases: plain(parsed.modeAliases),
     }
   } catch (error) {
     if (error?.code !== 'ENOENT') logger?.debug?.(`[long-term-memory] overrides unreadable: ${error instanceof Error ? error.message : String(error)}`)
@@ -183,7 +184,7 @@ function plain(value) {
 export async function writeOverrides(next) {
   const file = join(dshHome(), OVERRIDES_FILE)
   const document = { version: 1 }
-  for (const key of ['embeddings', 'dream', 'rhythm']) {
+  for (const key of ['embeddings', 'dream', 'rhythm', 'modeAliases']) {
     const value = plain(next?.[key])
     if (value !== undefined) document[key] = value
   }

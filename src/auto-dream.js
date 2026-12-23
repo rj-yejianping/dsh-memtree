@@ -370,7 +370,7 @@ export class AutoDream {
     const language = resolveLanguage(config.language)
     const logger = this.logger
 
-    await this.store.ensureLayout?.()
+    if (!dryRun) await this.store.ensureLayout?.()
 
     const state = await this.store.loadMeta('dream-state')
     const previous = state !== null && typeof state === 'object' && !Array.isArray(state) ? state : {}

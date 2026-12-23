@@ -7,7 +7,7 @@
  * @module dsh-long-term-memory/store
  */
 
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { appendFile, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 
 import { parseFrontmatter, slugify, stringifyFrontmatter } from './markdown.js'
@@ -224,6 +224,51 @@ export class MemoryStore {
   }
 
   /**
+   * Append raw text (creating parent directories). Used for append-only logs
+   * such as the core audit trail; a torn final line is preferable to losing
+   * the record, and readers skip unparsable lines.
+   * @param {string} relPath - path relative to the root.
+   * @param {string} text - content to append.
+   * @returns {Promise<void>}
+   */
+  async appendRaw(relPath, text) {
+    const absolute = this.resolve(relPath)
+    await mkdir(dirname(absolute), { recursive: true })
+    await appendFile(absolute, String(text ?? ''), 'utf8')
+  }
+
+  /**
+   * List regular files under a directory, recursively, as sorted memory-relative
+   * paths. Missing directories list as empty.
+   * @param {string} [relDir] - directory relative to the root (default: root).
+   * @returns {Promise<string[]>} sorted relative paths.
+   */
+  async listFiles(relDir = '.') {
+    const results = []
+    const walk = async (absoluteDir) => {
+      let entries
+      try {
+        entries = await readdir(absoluteDir, { withFileTypes: true })
+      } catch (error) {
+        if (isMissing(error)) return
+        throw error
+      }
+      for (const entry of entries) {
+        if (entry.name.startsWith('.')) continue
+        const absolute = join(absoluteDir, entry.name)
+        if (entry.isDirectory()) {
+          await walk(absolute)
+          continue
+        }
+        if (entry.isFile()) results.push(this.toRel(absolute))
+      }
+    }
+    await walk(this.resolve(typeof relDir === 'string' && relDir.length > 0 ? relDir : '.'))
+    results.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    return results
+  }
+
+  /**
    * Delete one note; missing files are ignored.
    * @param {string} relPath - path relative to the root.
    * @returns {Promise<void>}
@@ -305,6 +350,15 @@ export class MemoryStore {
    * @param {string} name - e.g. `index`, `dream-state`, `embeddings`.
    * @returns {Promise<any | undefined>} parsed value, or undefined when absent/corrupt.
    */
+  /**
+   * Read raw text from one memory-relative file.
+   * @param {string} relPath - path relative to the memory root.
+   * @returns {Promise<string | undefined>} file text, or undefined when absent.
+   */
+  async readRaw(relPath) {
+    return this._readText(relPath)
+  }
+
   async loadMeta(name) {
     const text = await this._readText(this.metaPath(name))
     if (text === undefined) return undefined
