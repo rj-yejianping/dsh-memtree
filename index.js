@@ -168,6 +168,35 @@ function truncateText(text, maxBytes) {
 }
 
 /**
+ * Treat empty defaults as absent in a memory_write payload.
+ *
+ * Some clients serialize every optional field of the tool schema, so a plain
+ * note write arrives with `action: 'add'`, `entryId: ''`, `kind: ''`,
+ * `reason: ''`, `operations: []`, `append: false` and `description: ''`.
+ * Those neutral values carry no intent and must not trip the structured-core
+ * guards; real structured intent (a non-default action, a kind, an entry id,
+ * a reason, or non-empty operations) still requires target=core.
+ *
+ * @param {any} input - raw memory_write arguments.
+ * @returns {any} a copy with neutral defaults removed.
+ */
+function stripNeutralWriteFields(input) {
+  if (input === null || typeof input !== 'object') return input
+  const args = { ...input }
+  for (const key of ['target', 'action', 'entryId', 'kind', 'reason', 'operations', 'description']) {
+    const value = args[key]
+    const neutral = value === undefined
+      || value === null
+      || (typeof value === 'string' && value.trim() === '')
+      || (Array.isArray(value) && value.length === 0)
+      || (key === 'action' && value === 'add')
+    if (neutral) delete args[key]
+  }
+  if (args.append === false) delete args.append
+  return args
+}
+
+/**
  * One memory runtime bound to an absolute root. Instances are cached so search,
  * dream, tools, and prompt sections share the same index and caches.
  */
@@ -487,7 +516,8 @@ export class MemoryRuntime {
     return usage
   }
 
-  async writeMemory(args, ctx = {}) {
+  async writeMemory(rawArgs, ctx = {}) {
+    const args = stripNeutralWriteFields(rawArgs)
     const rel = args.path === undefined ? undefined : this.editableRelPath(args.path)
     const pathTarget = rel === undefined ? undefined : rel === 'MEMORY.md' ? 'core' : rel.startsWith(`${this.config.digestDir}/`) ? 'digest' : 'note'
     const target = args.target ?? pathTarget ?? 'note'
