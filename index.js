@@ -1532,7 +1532,7 @@ export function apply(ctx, rawConfig) {
     )
   })
 
-  ctx.inject(['timer'], (timerCtx) => {
+  ctx.inject(['std:timer'], (timerCtx) => {
     // One minute tick decides whether Auto Dream is due. Reading the config on
     // every tick means the panel's rhythm settings take effect without a reload,
     // and both the daily clock and the interval schedule share one timer.
