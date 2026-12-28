@@ -432,11 +432,11 @@ dsh plugin --profile web add dsh-memtree
 # 或本地开发：npm pack 后把 tgz 绝对路径交给 plugin_manager 装真实包（不要用 link: / 软链）
 ```
 
-**兼容性**：DSH `0.4.x` 可用（从 `0.4.0-rc.1` 起）。判定依据是 `package.json` 里的
-`peerDependencies`——没有 `engines.dsh` 时，DSH 会逐一校验所有 `@deepseek-ai/dsh*`
-依赖的范围是否匹配运行时版本，且范围里要带上预发布号（例如 `^0.3.0` 会**拒绝**
-`0.3.0-rc.2`）。当前声明为 `@deepseek-ai/dsh-tools: ">=0.4.0-rc.1 <0.5.0-0"`。
-0.21.4 跟随 DSH 0.4.0 将 timer 服务键从 `timer` 改为 `std:timer`，因此不再支持
+**兼容性**：DSH `0.4.x` 可用（从 `0.4.0-rc.1` 起）。`package.json` 用 `engines.dsh`
+声明支持范围 `^0.4.0-rc.1`（等价于 `>=0.4.0-rc.1 <0.5.0-0`）；存在 `engines.dsh` 时
+DSH 只按它判定兼容性，`peerDependencies` 不再参与判定，因此本包也把
+`@deepseek-ai/dsh-tools` 保持在 `>=0.4.0-rc.1 <0.5.0-0`，供不读取 `engines.dsh` 的工具对齐。
+`0.21.4` 跟随 DSH 0.4.0 将 timer 服务键从 `timer` 改为 `std:timer`，因此不再支持
 DSH 0.2.x / 0.3.x；使用旧版 DSH 时请安装 0.21.3。0.18.8 之前该范围锁在 `^0.2.0`。
 
 安装后用一个新会话验证：`memory_status` 应报告根目录与文件数量；让 Agent 记住一条偏好，
