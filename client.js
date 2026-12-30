@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useCallback, useMemo, useRef } = React
 
     // Shown in the page header so a stale browser bundle is obvious at a glance.
-    const PANEL_VERSION = '0.21.7'
+    const PANEL_VERSION = '0.21.8'
     const ZH = (navigator.language || 'en').toLowerCase().startsWith('zh')
     const TEXT = {
       zh: {
@@ -863,7 +863,7 @@ window.__ModuleLoader__.load({
 
       '.ltm-search-bar{display:flex;align-items:center;gap:8px}',
       '.ltm-result-card{border:1px solid var(--ltm-line);border-radius:11px;background:var(--ltm-surface);padding:12px 14px}',
-      '.ltm-result-card.is-running{border-color:var(--ltm-accent);background:var(--ltm-accent-soft);box-shadow:inset 3px 0 0 var(--ltm-accent)}',
+      '.ltm-result-card.is-running{border-color:var(--ltm-accent);box-shadow:inset 3px 0 0 var(--ltm-accent)}',
       '.ltm-badge.run{border-color:var(--ltm-accent);background:var(--ltm-accent);color:var(--ltm-surface)}',
       '.ltm-badge.run i{background:var(--ltm-surface);box-shadow:none}',
       '.ltm-result-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
