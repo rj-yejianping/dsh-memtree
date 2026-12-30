@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useCallback, useMemo, useRef } = React
 
     // Shown in the page header so a stale browser bundle is obvious at a glance.
-    const PANEL_VERSION = '0.21.2'
+    const PANEL_VERSION = '0.21.7'
     const ZH = (navigator.language || 'en').toLowerCase().startsWith('zh')
     const TEXT = {
       zh: {
@@ -61,7 +61,6 @@ window.__ModuleLoader__.load({
         coreInjectionOff: '注入未开启',
         coreAdminTitle: '核心记忆条目',
         coreAdminDesc: '运行中的条目排在最前面并高亮；可查看、编辑、退役和恢复核心条目，受保护条目的操作会先请求确认。',
-        coreAdminRefresh: '刷新',
         coreAdminEmpty: '没有核心条目。',
         coreEdit: '编辑',
         coreSave: '保存',
@@ -322,7 +321,6 @@ window.__ModuleLoader__.load({
         coreInjectionOff: 'Injection off',
         coreAdminTitle: 'Core entries',
         coreAdminDesc: 'Running entries are listed first and highlighted; inspect, edit, retire, and restore core entries, and protected entries ask for confirmation first.',
-        coreAdminRefresh: 'Refresh',
         coreAdminEmpty: 'No core entries yet.',
         coreEdit: 'Edit',
         coreSave: 'Save',
@@ -665,16 +663,16 @@ window.__ModuleLoader__.load({
       '.ltm-core-facts dd{margin:2px 0 0;overflow:hidden;font-size:12.5px;font-weight:550;line-height:1.45;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}',
       '.ltm-pressure{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin-top:14px;border:1px solid color-mix(in srgb,#c07a12 30%,var(--ltm-line));border-radius:9px;background:var(--ltm-warn-soft);padding:8px 11px;color:var(--ltm-warn);font-size:12px;line-height:1.5}',
       '.ltm-pressure strong{font-weight:650}',
-      '.ltm-core-sections{margin-top:16px;border-top:1px solid var(--ltm-line);padding-top:14px}',
-      '.ltm-core-sections h4{color:var(--ltm-ink-3);font-size:11px;font-weight:600;line-height:1.5}',
-      '.ltm-section-list{display:flex;flex-direction:column;gap:2px;margin:8px 0 0;padding:0;list-style:none}',
-      '.ltm-section-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:6px 0;border-top:1px solid color-mix(in srgb,var(--ltm-line) 60%,transparent)}',
-      '.ltm-section-item:first-child{border-top:0}',
-      '.ltm-section-main{display:flex;min-width:0;align-items:baseline;gap:7px}',
-      '.ltm-section-main strong{overflow:hidden;font-size:12.5px;font-weight:550;line-height:1.4;text-overflow:ellipsis;white-space:nowrap}',
-      '.ltm-section-kind{overflow:hidden;color:var(--ltm-ink-3);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;text-overflow:ellipsis;white-space:nowrap}',
-      '.ltm-section-nums{display:flex;align-items:baseline;gap:10px;color:var(--ltm-ink-2);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}',
-      '.ltm-section-nums .ltm-mono{color:var(--ltm-ink-3)}',
+      '.ltm-core-split{margin-top:16px;border-top:1px solid var(--ltm-line);padding-top:14px}',
+      '.ltm-core-split h4{color:var(--ltm-ink-3);font-size:11px;font-weight:600;line-height:1.5}',
+      '.ltm-sec-list{display:flex;flex-direction:column;gap:2px;margin:8px 0 0;padding:0;list-style:none}',
+      '.ltm-sec-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:6px 0;border-top:1px solid color-mix(in srgb,var(--ltm-line) 60%,transparent)}',
+      '.ltm-sec-item:first-child{border-top:0}',
+      '.ltm-sec-main{display:flex;min-width:0;align-items:baseline;gap:7px}',
+      '.ltm-sec-main strong{overflow:hidden;font-size:12.5px;font-weight:550;line-height:1.4;text-overflow:ellipsis;white-space:nowrap}',
+      '.ltm-sec-kind{overflow:hidden;color:var(--ltm-ink-3);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10px;text-overflow:ellipsis;white-space:nowrap}',
+      '.ltm-sec-nums{display:flex;align-items:baseline;gap:10px;color:var(--ltm-ink-2);font-size:11.5px;white-space:nowrap;font-variant-numeric:tabular-nums}',
+      '.ltm-sec-nums .ltm-mono{color:var(--ltm-ink-3)}',
 
       '.ltm-review-result{margin-top:14px;border:1px solid var(--ltm-line);border-radius:10px;background:var(--ltm-sunken);padding:12px 14px}',
       '.ltm-review-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}',
@@ -708,9 +706,9 @@ window.__ModuleLoader__.load({
       '.ltm-card-foot{margin-top:10px;color:var(--ltm-ink-3);font-size:11px;line-height:1.5}',
       '.ltm-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:auto;padding-top:13px}',
 
-      '.ltm-section-heading{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px}',
-      '.ltm-section-heading h3{font-size:14px;font-weight:640;line-height:1.5}',
-      '.ltm-section-heading p{margin-top:3px;color:var(--ltm-ink-3);font-size:12px;line-height:1.5}',
+      '.ltm-sec-heading{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:8px}',
+      '.ltm-sec-heading h3{font-size:14px;font-weight:640;line-height:1.5}',
+      '.ltm-sec-heading p{margin-top:3px;color:var(--ltm-ink-3);font-size:12px;line-height:1.5}',
       '.ltm-components{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}',
       '.ltm-component{display:flex;min-width:0;flex-direction:column;border:1px solid var(--ltm-line);border-radius:11px;background:var(--ltm-surface);padding:13px 15px}',
       '.ltm-component header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}',
@@ -880,14 +878,14 @@ window.__ModuleLoader__.load({
       '.ltm-dot{width:8px;height:8px;flex:none;border-radius:50%;background:var(--ltm-ink-3)}',
       '.ltm-dot.ok{background:var(--ltm-accent)}',
       '.ltm-pending{flex:none;border-radius:999px;background:var(--ltm-warn-soft);padding:1px 8px;color:var(--ltm-warn);font-size:11px;font-weight:500;line-height:17px;white-space:nowrap}',
-      '.ltm-settings-section{border:1px solid var(--ltm-line);border-radius:12px;background:var(--ltm-surface);padding:14px 16px}',
-      '.ltm-settings-section h4{font-size:13px;font-weight:640;line-height:1.5}',
-      '.ltm-settings-section>p{margin-top:3px;color:var(--ltm-ink-3);font-size:12px;line-height:1.55}',
+      '.ltm-set-block{border:1px solid var(--ltm-line);border-radius:12px;background:var(--ltm-surface);padding:14px 16px}',
+      '.ltm-set-block h4{font-size:13px;font-weight:640;line-height:1.5}',
+      '.ltm-set-block>p{margin-top:3px;color:var(--ltm-ink-3);font-size:12px;line-height:1.55}',
       '.ltm-settings-summary{display:block;cursor:pointer;list-style:none}',
       '.ltm-settings-summary::-webkit-details-marker{display:none}',
       '.ltm-settings-summary h4{position:relative;padding-right:18px}',
       '.ltm-settings-summary h4:after{position:absolute;top:0;right:2px;color:var(--ltm-ink-3);font-size:10px;font-weight:400;content:"▾"}',
-      '.ltm-settings-section:not([open]) .ltm-settings-summary h4:after{content:"▸"}',
+      '.ltm-set-block:not([open]) .ltm-settings-summary h4:after{content:"▸"}',
       '.ltm-settings-fields{display:flex;flex-direction:column}',
       '.ltm-field{display:flex;flex-direction:column;gap:6px;padding:12px 0}',
       '.ltm-field+.ltm-field,.ltm-check+.ltm-field,.ltm-field+.ltm-check,.ltm-check+.ltm-check{border-top:1px solid var(--ltm-line)}',
@@ -933,7 +931,7 @@ window.__ModuleLoader__.load({
       '.ltm-details-body{grid-template-columns:minmax(0,1fr)}',
       '.ltm-search-bar{flex-wrap:wrap}',
       '.ltm-search-bar .ltm-input{flex:1 1 200px}',
-      '.ltm-settings-section{padding:12px 13px}',
+      '.ltm-set-block{padding:12px 13px}',
       '}',
       '@media (prefers-reduced-motion:reduce){',
       '.ltm-page *{transition:none!important;animation:none!important}',
@@ -2580,6 +2578,11 @@ window.__ModuleLoader__.load({
         }
       }, [preset])
 
+      const refreshView = useCallback(() => {
+        void refresh()
+        if (tab === 'core') void loadCore()
+      }, [refresh, loadCore, tab])
+
       const runCoreAction = useCallback(async (action, entry, content) => {
         if (entry?.protected && typeof window !== 'undefined' && typeof window.confirm === 'function') {
           const ok = window.confirm(`${TEXT.coreProtected}: ${action} ${entry.id}?`)
@@ -3009,26 +3012,26 @@ window.__ModuleLoader__.load({
           : null,
         h(
           'div',
-          { className: 'ltm-core-sections' },
+          { className: 'ltm-core-split' },
           h('h4', null, TEXT.coreSectionsTitle),
           core.sections.length === 0
             ? h('p', { className: 'ltm-muted', style: { marginTop: '4px' } }, TEXT.coreSectionsEmpty)
             : h(
                 'ul',
-                { className: 'ltm-section-list' },
+                { className: 'ltm-sec-list' },
                 ...core.sections.map((section) =>
                   h(
                     'li',
-                    { key: section.key, className: 'ltm-section-item' },
+                    { key: section.key, className: 'ltm-sec-item' },
                     h(
                       'div',
-                      { className: 'ltm-section-main' },
+                      { className: 'ltm-sec-main' },
                       h('strong', null, sectionLabel(section)),
-                      section.kind.length > 0 ? h('span', { className: 'ltm-section-kind' }, section.kind) : null,
+                      section.kind.length > 0 ? h('span', { className: 'ltm-sec-kind' }, section.kind) : null,
                     ),
                     h(
                       'div',
-                      { className: 'ltm-section-nums' },
+                      { className: 'ltm-sec-nums' },
                       h('span', null, `${section.entries} ${TEXT.coreEntriesUnit}`),
                       h('span', { className: 'ltm-mono' }, formatBytes(section.bytes)),
                     ),
@@ -3247,7 +3250,7 @@ window.__ModuleLoader__.load({
             maintenanceGrid,
             h(
               'div',
-              { className: 'ltm-section-heading' },
+              { className: 'ltm-sec-heading' },
               h('div', null, h('h3', null, TEXT.componentsTitle), h('p', null, TEXT.componentsDescription)),
             ),
             componentsGrid,
@@ -3534,7 +3537,7 @@ window.__ModuleLoader__.load({
 
       const modesSection = h(
         'section',
-        { className: 'ltm-settings-section', 'aria-labelledby': 'ltm-modes-title' },
+        { className: 'ltm-set-block', 'aria-labelledby': 'ltm-modes-title' },
         h('h4', { id: 'ltm-modes-title' }, TEXT.modesSection),
         h('p', null, TEXT.modesSectionHint),
         h(
@@ -3594,7 +3597,7 @@ window.__ModuleLoader__.load({
         ...settingGroups.map((group) =>
           h(
             'details',
-            { key: group.key, className: 'ltm-settings-section', open: true },
+            { key: group.key, className: 'ltm-set-block', open: true },
             h(
               'summary',
               { className: 'ltm-settings-summary' },
@@ -3691,9 +3694,8 @@ window.__ModuleLoader__.load({
         { className: 'ltm-stack' },
         h(
           'div',
-          { className: 'ltm-section-heading' },
+          { className: 'ltm-sec-heading' },
           h('div', null, h('h3', null, TEXT.coreAdminTitle), h('p', null, TEXT.coreAdminDesc)),
-          h('button', { type: 'button', className: 'ltm-button', onClick: loadCore, disabled: coreBusy.length > 0 }, TEXT.coreAdminRefresh),
         ),
         coreAdminNotice ? h('div', { className: 'ltm-notice success', role: 'status' }, coreAdminNotice) : null,
         coreAdminError ? h('div', { className: 'ltm-notice error', role: 'alert' }, coreAdminError) : null,
@@ -3764,11 +3766,11 @@ window.__ModuleLoader__.load({
             ? h('p', { className: 'ltm-muted' }, TEXT.coreAuditEmpty)
             : h(
                 'ul',
-                { className: 'ltm-section-list' },
+                { className: 'ltm-sec-list' },
                 ...(coreAdmin?.audit ?? []).map((event, index) =>
                   h(
                     'li',
-                    { key: `${event.at ?? ''}:${index}`, className: 'ltm-section-item' },
+                    { key: `${event.at ?? ''}:${index}`, className: 'ltm-sec-item' },
                     h('span', null, `${formatTime(event.at)} · ${event.action ?? ''} ${event.entryId ?? ''}`),
                     h('span', { className: 'ltm-muted' }, event.reason ?? ''),
                   ),
@@ -3847,7 +3849,7 @@ window.__ModuleLoader__.load({
             coreFile
               ? h('button', { type: 'button', className: 'ltm-button', onClick: () => { setTab('journal'); openFile('MEMORY.md') } }, TEXT.openCore)
               : null,
-            h('button', { type: 'button', className: 'ltm-button', onClick: refresh, disabled: loading }, TEXT.refresh),
+            h('button', { type: 'button', className: 'ltm-button', onClick: refreshView, disabled: loading }, TEXT.refresh),
           ),
         ),
         h(
