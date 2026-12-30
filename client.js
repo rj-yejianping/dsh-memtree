@@ -60,7 +60,7 @@ window.__ModuleLoader__.load({
         coreInjectionOn: '注入已开启',
         coreInjectionOff: '注入未开启',
         coreAdminTitle: '核心记忆条目',
-        coreAdminDesc: '查看、编辑、退役和恢复核心条目；受保护条目的操作会先请求确认。',
+        coreAdminDesc: '运行中的条目排在最前面并高亮；可查看、编辑、退役和恢复核心条目，受保护条目的操作会先请求确认。',
         coreAdminRefresh: '刷新',
         coreAdminEmpty: '没有核心条目。',
         coreEdit: '编辑',
@@ -69,6 +69,10 @@ window.__ModuleLoader__.load({
         coreRetire: '退役',
         coreRestore: '恢复',
         coreProtected: '受保护',
+        coreStatusActive: '运行中',
+        coreStatusRetired: '已退役',
+        coreStatusArchived: '已归档',
+        coreStatusSuperseded: '已取代',
         coreAuditTitle: '最近审计',
         coreAuditEmpty: '暂无审计记录。',
         coreBusy: '处理中…',
@@ -317,7 +321,7 @@ window.__ModuleLoader__.load({
         coreInjectionOn: 'Injection on',
         coreInjectionOff: 'Injection off',
         coreAdminTitle: 'Core entries',
-        coreAdminDesc: 'Inspect, edit, retire, and restore core entries; protected entries ask for confirmation first.',
+        coreAdminDesc: 'Running entries are listed first and highlighted; inspect, edit, retire, and restore core entries, and protected entries ask for confirmation first.',
         coreAdminRefresh: 'Refresh',
         coreAdminEmpty: 'No core entries yet.',
         coreEdit: 'Edit',
@@ -326,6 +330,10 @@ window.__ModuleLoader__.load({
         coreRetire: 'Retire',
         coreRestore: 'Restore',
         coreProtected: 'protected',
+        coreStatusActive: 'Running',
+        coreStatusRetired: 'Retired',
+        coreStatusArchived: 'Archived',
+        coreStatusSuperseded: 'Superseded',
         coreAuditTitle: 'Recent audit',
         coreAuditEmpty: 'No audit events yet.',
         coreBusy: 'Working…',
@@ -857,6 +865,9 @@ window.__ModuleLoader__.load({
 
       '.ltm-search-bar{display:flex;align-items:center;gap:8px}',
       '.ltm-result-card{border:1px solid var(--ltm-line);border-radius:11px;background:var(--ltm-surface);padding:12px 14px}',
+      '.ltm-result-card.is-running{border-color:var(--ltm-accent);background:var(--ltm-accent-soft);box-shadow:inset 3px 0 0 var(--ltm-accent)}',
+      '.ltm-badge.run{border-color:var(--ltm-accent);background:var(--ltm-accent);color:var(--ltm-surface)}',
+      '.ltm-badge.run i{background:var(--ltm-surface);box-shadow:none}',
       '.ltm-result-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
       '.ltm-result-path{flex:1 1 180px;min-width:0;overflow:hidden;border:0;background:none;padding:0;color:var(--ltm-accent);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:11px;line-height:1.5;text-align:left;text-overflow:ellipsis;white-space:nowrap;cursor:pointer}',
       '.ltm-result-path:hover{text-decoration:underline}',
@@ -3664,6 +3675,17 @@ window.__ModuleLoader__.load({
         ),
       )
 
+      const coreStatusLabels = {
+        active: TEXT.coreStatusActive,
+        retired: TEXT.coreStatusRetired,
+        archived: TEXT.coreStatusArchived,
+        superseded: TEXT.coreStatusSuperseded,
+      }
+      // Running (active) entries always come first; the sort is stable so the
+      // file order is preserved within each group.
+      const coreEntries = [...(Array.isArray(coreAdmin?.entries) ? coreAdmin.entries : [])].sort(
+        (left, right) => Number(right.status === 'active') - Number(left.status === 'active'),
+      )
       const coreAdminPanel = h(
         'div',
         { className: 'ltm-stack' },
@@ -3677,22 +3699,23 @@ window.__ModuleLoader__.load({
         coreAdminError ? h('div', { className: 'ltm-notice error', role: 'alert' }, coreAdminError) : null,
         !coreAdmin
           ? h('div', { className: 'ltm-empty' }, TEXT.loading)
-          : (coreAdmin.entries ?? []).length === 0
+          : coreEntries.length === 0
             ? h('div', { className: 'ltm-empty' }, TEXT.coreAdminEmpty)
             : h(
                 'div',
                 { className: 'ltm-stack' },
-                ...(coreAdmin.entries ?? []).map((entry) => {
+                ...coreEntries.map((entry) => {
                   const editing = coreDraft.id === entry.id
                   const busy = coreBusy.endsWith(`:${entry.id}`)
+                  const running = entry.status === 'active'
                   return h(
                     'article',
-                    { key: entry.id, className: 'ltm-result-card' },
+                    { key: entry.id, className: `ltm-result-card${running ? ' is-running' : ''}`, 'data-status': entry.status },
                     h(
                       'div',
                       { className: 'ltm-result-head' },
                       h('strong', null, entry.id),
-                      badge(entry.status === 'active' ? 'ok' : 'neutral', entry.status),
+                      badge(running ? 'run' : 'neutral', coreStatusLabels[entry.status] ?? entry.status),
                       badge('neutral', entry.kind),
                       entry.protected ? badge('warn', TEXT.coreProtected) : null,
                       entry.archivedPath ? h('span', { className: 'ltm-muted', title: entry.archivedPath }, entry.archivedPath) : null,
